@@ -54,6 +54,9 @@ public class EditorCore implements AutoCloseable {
     private static final float SEARCH_CLEAR_W = 11f;
     private static final int SEARCH_HIGHLIGHT = 0xFFFFD27A;
     private static final int KEY_F = 70;
+    private static final float AUTO_W = 25f;
+    private static final float AUTO_ICON = 10f;
+    private static final long AUTO_SAVE_INTERVAL_NANOS = 300_000_000L;
     private static final int KEY_DELETE = 261;
     private static final int KEY_BACKSPACE = 259;
     private static final int KEY_C = 67;
@@ -106,6 +109,9 @@ public class EditorCore implements AutoCloseable {
     private int encodedSize;
     private float unsavedT;
     private int pressedKey;
+    private static boolean autoSave;
+    private byte[] autoSaveFailed;
+    private long lastAutoSaveNanos;
 
     private float width;
     private float height;
@@ -218,6 +224,10 @@ public class EditorCore implements AutoCloseable {
 
     private float saveX() {
         return closeX() - 5 - btnW();
+    }
+
+    private float autoSaveX() {
+        return saveX() - 5 - AUTO_W;
     }
 
     private float pillY() {
@@ -381,6 +391,7 @@ public class EditorCore implements AutoCloseable {
         if (mode == Mode.NONE && !editor.isActive()) {
             checkpoint(encoded);
         }
+        autoSaveIfDue(encoded);
         float uTarget = unsaved ? 1f : 0f;
         float uStep = dt / 0.28f;
         unsavedT = unsavedT < uTarget ? Math.min(uTarget, unsavedT + uStep) : Math.max(uTarget, unsavedT - uStep);
@@ -743,6 +754,7 @@ public class EditorCore implements AutoCloseable {
         draw.line(c, 0, TOPBAR_H + 0.5f, width, TOPBAR_H + 0.5f, PANEL_BORDER, 1f, false);
 
         drawTitlePill(c);
+        drawAutoSaveKey(c);
         drawKey(c, saveX(), "Save", 1);
         drawKey(c, closeX(), "Close", 2);
     }
@@ -805,7 +817,47 @@ public class EditorCore implements AutoCloseable {
     private void drawKey(Canvas c, float x, String label, int id) {
         float w = btnW();
         float h = BTN_H;
-        boolean down = pressedKey == id;
+        float y = drawKeyCap(c, x, w, pressedKey == id);
+
+        float cy = y + h / 2f;
+        draw.text(c, label, font, x + 6, cy, TEXT, false);
+        float ix = x + w - 6 - ICON;
+        float iy = cy - ICON / 2f;
+        draw.paint.reset();
+        draw.paint.setAntiAlias(true);
+        draw.paint.setColor(TEXT);
+        if (id == 1) {
+            icons.save(c, draw.paint, ix, iy, ICON);
+        } else {
+            icons.close(c, draw.paint, ix, iy, ICON);
+        }
+    }
+
+    private void drawAutoSaveKey(Canvas c) {
+        float x = autoSaveX();
+        boolean latched = autoSave || pressedKey == 3;
+        float y = drawKeyCap(c, x, AUTO_W, latched);
+        float cy = y + BTN_H / 2f;
+        boolean hover = inRect(mouseX, mouseY, x, pillY(), AUTO_W, BTN_H);
+        draw.paint.reset();
+        draw.paint.setAntiAlias(true);
+        draw.paint.setColor(autoSave || hover ? TEXT : TEXT_DIM);
+        icons.autosave(c, draw.paint, x + 5, cy - AUTO_ICON / 2f, AUTO_ICON);
+
+        float lx = x + AUTO_W - 6f;
+        draw.circle(c, lx, cy + 0.3f, 1.7f, 0x14FFFFFF, false, 0f);
+        draw.circle(c, lx, cy, 1.7f, 0xFF050506, false, 0f);
+        if (autoSave) {
+            draw.shadow(c, lx - 2f, cy - 2f, 4f, 4f, 2f, Draw.withAlpha(LED_GREEN, 0.6f));
+            draw.circle(c, lx, cy, 1.1f, LED_GREEN, false, 0f);
+            draw.circle(c, lx - 0.35f, cy - 0.4f, 0.4f, 0x90FFFFFF, false, 0f);
+        } else {
+            draw.circle(c, lx, cy, 1.1f, 0xFF1E2A22, false, 0f);
+        }
+    }
+
+    private float drawKeyCap(Canvas c, float x, float w, boolean down) {
+        float h = BTN_H;
         boolean hover = inRect(mouseX, mouseY, x, pillY(), w, h);
         float y = pillY() + (down ? 1f : 0f);
         float r = 3.5f;
@@ -823,19 +875,7 @@ public class EditorCore implements AutoCloseable {
         if (!down) {
             draw.line(c, x + r, y + 0.5f, x + w - r, y + 0.5f, 0x26FFFFFF, 0.5f, true);
         }
-
-        float cy = y + h / 2f;
-        draw.text(c, label, font, x + 6, cy, TEXT, false);
-        float ix = x + w - 6 - ICON;
-        float iy = cy - ICON / 2f;
-        draw.paint.reset();
-        draw.paint.setAntiAlias(true);
-        draw.paint.setColor(TEXT);
-        if (id == 1) {
-            icons.save(c, draw.paint, ix, iy, ICON);
-        } else {
-            icons.close(c, draw.paint, ix, iy, ICON);
-        }
+        return y;
     }
 
     private void drawDragGhost(Canvas c) {
@@ -877,10 +917,17 @@ public class EditorCore implements AutoCloseable {
             if (button == 0) {
                 if (inRect(mx, my, closeX(), pillY(), btnW(), BTN_H)) {
                     pressedKey = 2;
+                    if (autoSave && !save(true)) {
+                        return true;
+                    }
                     onClose.run();
                 } else if (inRect(mx, my, saveX(), pillY(), btnW(), BTN_H)) {
                     pressedKey = 1;
-                    save();
+                    save(false);
+                } else if (inRect(mx, my, autoSaveX(), pillY(), AUTO_W, BTN_H)) {
+                    pressedKey = 3;
+                    autoSave = !autoSave;
+                    autoSaveFailed = null;
                 }
             }
             return true;
@@ -1378,26 +1425,45 @@ public class EditorCore implements AutoCloseable {
         return editor.charTyped(c) || search.charTyped(c);
     }
 
-    private void save() {
+    private void autoSaveIfDue(byte[] encoded) {
+        if (!autoSave || !unsaved || mode != Mode.NONE || editor.isActive()
+                || Arrays.equals(encoded, autoSaveFailed)
+                || System.nanoTime() - lastAutoSaveNanos < AUTO_SAVE_INTERVAL_NANOS) {
+            return;
+        }
+        lastAutoSaveNanos = System.nanoTime();
+        if (save(true)) {
+            unsaved = false;
+        } else {
+            autoSaveFailed = encoded;
+        }
+    }
+
+    private boolean save(boolean auto) {
         editor.commit();
         if (graph.nodes().size() > GraphCodec.MAX_NODES) {
             toasts.error("Can't save: too many nodes",
                     graph.nodes().size() + " of " + GraphCodec.MAX_NODES + " allowed");
-            return;
+            return false;
         }
         if (graph.connections().size() > GraphCodec.MAX_CONNECTIONS) {
             toasts.error("Can't save: too many connections",
                     graph.connections().size() + " of " + GraphCodec.MAX_CONNECTIONS + " allowed");
-            return;
+            return false;
         }
         byte[] data = GraphCodec.encode(graph);
         if (data.length > GraphCodec.MAX_ENCODED_BYTES) {
             toasts.error("Can't save: graph too large",
                     (data.length / 1024) + " KiB of " + (GraphCodec.MAX_ENCODED_BYTES / 1024) + " KiB allowed");
-            return;
+            return false;
         }
-        onSave.accept(data);
-        savedState = data;
-        toasts.success("Saved", "Graph written to the computer");
+        if (!Arrays.equals(data, savedState)) {
+            onSave.accept(data);
+            savedState = data;
+        }
+        if (!auto) {
+            toasts.success("Saved", "Graph written to the computer");
+        }
+        return true;
     }
 }

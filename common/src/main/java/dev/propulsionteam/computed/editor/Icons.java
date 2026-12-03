@@ -28,7 +28,10 @@ final class Icons implements AutoCloseable {
     private static final String SEARCH = "M19.6,21l-6.3-6.3q-0.75,0.6-1.72,0.95T9.5,16q-2.72,0-4.61-1.89Q3,12.23 3,9.5Q3,6.77 4.89,4.89T9.5,3t4.61,1.89T16,9.5q0,1.1-0.35,2.07T14.7,13.3L21,19.6L19.6,21ZM9.5,14q1.88,0 3.19-1.31T14,9.5T12.69,6.31T9.5,5T6.31,6.31T5,9.5t1.31,3.19T9.5,14Z";
 
     private final Path size = Path.makeFromSVGString(SIZE);
+    private static final String AUTOSAVE = "M5,19V5V7.85v2.23q0-0.05 0-0.06T5,10t0,2.04t0,4.94Q5,17.5 5,18t0,1Zm0,2q-0.83,0-1.41-0.59T3,19V5Q3,4.17 3.59,3.59T5,3H17l4,4v3.67q-0.47-0.22-0.97-0.38T19,10.07V7.85L16.15,5H5V19h6.3q0.18,0.55 0.41,1.05T12.28,21H5Zm6.05-3.15q-0.03-0.23-0.04-0.44T11,16.98q0-1.35 0.5-2.6t1.45-2.23q-0.22-0.07-0.46-0.11T12,12q-1.25,0-2.13,0.88T9,15q0,0.97 0.56,1.76t1.49,1.09Zm3.41,2.69Q13,19.08 13,17t1.46-3.54T18,12t3.54,1.46Q23,14.93 23,17t-1.46,3.54T18,22q-2.07,0-3.54-1.46ZM18.5,16.8V14h-1v3.2l2.18,2.18l0.7-0.7L18.5,16.8ZM6,10h9V6H6v4Z";
+
     private final Path search = Path.makeFromSVGString(SEARCH);
+    private final Path autosave = Path.makeFromSVGString(AUTOSAVE);
     private final Map<Category, Path> categories = new EnumMap<>(Category.class);
     private final Map<Toasts.Type, Path> toastIcons = new EnumMap<>(Toasts.Type.class);
 
@@ -63,6 +66,10 @@ final class Icons implements AutoCloseable {
         draw(c, search, paint, x, y, s);
     }
 
+    void autosave(Canvas c, Paint paint, float x, float y, float s) {
+        draw(c, autosave, paint, x, y, s);
+    }
+
     void category(Canvas c, Paint paint, Category cat, float x, float y, float size) {
         draw(c, categories.get(cat), paint, x, y, size);
     }
@@ -87,6 +94,7 @@ final class Icons implements AutoCloseable {
         nodes.close();
         size.close();
         search.close();
+        autosave.close();
         categories.values().forEach(Path::close);
         toastIcons.values().forEach(Path::close);
     }
