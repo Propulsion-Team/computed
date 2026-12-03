@@ -71,6 +71,7 @@ public class EditorCore implements AutoCloseable {
     private final Runnable onClose;
     private final Draw draw = new Draw();
     private final Icons icons = new Icons();
+    private final Toasts toasts = new Toasts();
     private final FieldEditor editor = new FieldEditor();
 
     private Graph graph;
@@ -126,6 +127,7 @@ public class EditorCore implements AutoCloseable {
             graph = GraphCodec.decode(initialGraph);
         } catch (IOException | RuntimeException e) {
             graph = new Graph();
+            toasts.error("Couldn't read saved graph", "Started with an empty one");
         }
         savedState = GraphCodec.encode(graph);
     }
@@ -133,6 +135,11 @@ public class EditorCore implements AutoCloseable {
     public void setSize(float width, float height) {
         this.width = width;
         this.height = height;
+    }
+
+    /** Toast notifications shown in the bottom-right corner of the editor. */
+    public Toasts toasts() {
+        return toasts;
     }
 
     @Override
@@ -286,6 +293,7 @@ public class EditorCore implements AutoCloseable {
         drawSidebar(canvas);
         drawTopbar(canvas);
         drawDragGhost(canvas);
+        toasts.paint(canvas, draw, icons, titleFont, font, width, height, mouseX, mouseY, dt);
     }
 
     private void drawCanvasArea(Canvas c) {
@@ -621,6 +629,12 @@ public class EditorCore implements AutoCloseable {
     }
 
     public boolean mouseClicked(double mx, double my, int button) {
+        if (toasts.contains(mx, my)) {
+            if (button == 0) {
+                toasts.mouseClicked(mx, my);
+            }
+            return true;
+        }
         if (editor.isActive() && !(button == 0 && clickInActiveField(mx, my))) {
             editor.commit();
         } else if (editor.isActive()) {
@@ -788,6 +802,10 @@ public class EditorCore implements AutoCloseable {
     public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
         mouseX = (float) mx;
         mouseY = (float) my;
+        if (toasts.isDragging()) {
+            toasts.mouseDragged(mx);
+            return true;
+        }
         switch (mode) {
             case PAN -> {
                 panX += (float) dx;
@@ -832,11 +850,16 @@ public class EditorCore implements AutoCloseable {
 
     public boolean mouseReleased(double mx, double my, int button) {
         pressedKey = 0;
+        if (toasts.mouseReleased(mx)) {
+            return true;
+        }
         float wx = worldX((float) mx);
         float wy = worldY((float) my);
         switch (mode) {
             case NEW_NODE -> {
-                if (my > TOPBAR_H && mx > sidebarVisibleW()) {
+                if (my > TOPBAR_H && mx > sidebarVisibleW() && graph.nodes().size() >= GraphCodec.MAX_NODES) {
+                    toasts.error("Node limit reached", "A computer holds at most " + GraphCodec.MAX_NODES + " nodes");
+                } else if (my > TOPBAR_H && mx > sidebarVisibleW()) {
                     NodeData placed = graph.add(dragType, snap(wx - NodeLayout.WIDTH / 2f), snap(wy - CELL / 2f));
                     selection.clear();
                     selection.add(placed.id);
@@ -866,20 +889,35 @@ public class EditorCore implements AutoCloseable {
             if (wireFromOutput) {
                 int in = NodeLayout.inputAt(n, wx, wy);
                 if (in >= 0) {
-                    Wiring.connect(graph, wireNode, wirePort, n.id, in);
+                    connect(wireNode, wirePort, n.id, in);
                     return;
                 }
             } else {
                 int out = NodeLayout.outputAt(n, wx, wy);
                 if (out >= 0) {
-                    Wiring.connect(graph, n.id, out, wireNode, wirePort);
+                    connect(n.id, out, wireNode, wirePort);
                     return;
                 }
             }
         }
     }
 
+    /** Wires two ports, unless that would add a connection past the limit (replacing an input's wire is always fine). */
+    private void connect(int fromNode, int fromPort, int toNode, int toPort) {
+        if (graph.connections().size() >= GraphCodec.MAX_CONNECTIONS
+                && graph.connectionTo(toNode, toPort) == null
+                && Wiring.canConnect(graph, fromNode, fromPort, toNode, toPort)) {
+            toasts.error("Connection limit reached",
+                    "A computer holds at most " + GraphCodec.MAX_CONNECTIONS + " connections");
+            return;
+        }
+        Wiring.connect(graph, fromNode, fromPort, toNode, toPort);
+    }
+
     public boolean mouseScrolled(double mx, double my, double scrollX, double scrollY) {
+        if (toasts.contains(mx, my)) {
+            return true;
+        }
         if (my < TOPBAR_H) {
             return false;
         }
@@ -926,8 +964,24 @@ public class EditorCore implements AutoCloseable {
 
     private void save() {
         editor.commit();
+        if (graph.nodes().size() > GraphCodec.MAX_NODES) {
+            toasts.error("Can't save: too many nodes",
+                    graph.nodes().size() + " of " + GraphCodec.MAX_NODES + " allowed");
+            return;
+        }
+        if (graph.connections().size() > GraphCodec.MAX_CONNECTIONS) {
+            toasts.error("Can't save: too many connections",
+                    graph.connections().size() + " of " + GraphCodec.MAX_CONNECTIONS + " allowed");
+            return;
+        }
         byte[] data = GraphCodec.encode(graph);
+        if (data.length > GraphCodec.MAX_ENCODED_BYTES) {
+            toasts.error("Can't save: graph too large",
+                    (data.length / 1024) + " KiB of " + (GraphCodec.MAX_ENCODED_BYTES / 1024) + " KiB allowed");
+            return;
+        }
         onSave.accept(data);
         savedState = data;
+        toasts.success("Saved", "Graph written to the computer");
     }
 }
