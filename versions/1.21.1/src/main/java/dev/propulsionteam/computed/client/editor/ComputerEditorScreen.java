@@ -2,6 +2,7 @@ package dev.propulsionteam.computed.client.editor;
 
 import dev.propulsionteam.computed.client.skia.SkiaFonts;
 import dev.propulsionteam.computed.client.skia.SkiaLayer;
+import dev.propulsionteam.computed.editor.Clipboard;
 import dev.propulsionteam.computed.editor.EditorCore;
 import io.github.humbleui.skija.Font;
 import io.github.humbleui.skija.Typeface;
@@ -36,6 +37,17 @@ public class ComputerEditorScreen extends Screen {
             font = SkiaFonts.create(typeface, 7.5f);
             titleFont = SkiaFonts.create(typeface, 8.5f);
             core = new EditorCore(font, titleFont, graphData, onSave, this::onClose);
+            core.setClipboard(new Clipboard() {
+                @Override
+                public String get() {
+                    return Minecraft.getInstance().keyboardHandler.getClipboard();
+                }
+
+                @Override
+                public void set(String text) {
+                    Minecraft.getInstance().keyboardHandler.setClipboard(text);
+                }
+            });
         }
         core.setSize(width, height);
     }
@@ -106,6 +118,12 @@ public class ComputerEditorScreen extends Screen {
     @Override
     public boolean keyPressed(int key, int scanCode, int modifiers) {
         return core.keyPressed(key, modifiers) || super.keyPressed(key, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean keyReleased(int key, int scanCode, int modifiers) {
+        core.keyReleased(key);
+        return super.keyReleased(key, scanCode, modifiers);
     }
 
     @Override

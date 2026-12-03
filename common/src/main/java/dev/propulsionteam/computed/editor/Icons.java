@@ -8,6 +8,7 @@ import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.Path;
 
+final class Icons implements AutoCloseable {
     private static final String SAVE = "M9,18L3,12L9,6l1.4,1.4L6.8,11H19V7h2v6H6.8l3.6,3.6L9,18Z";
     private static final String CLOSE = "M11.4,16L14,13.4L16.6,16L18,14.6L15.4,12L18,9.4L16.6,8L14,10.6L11.4,8L10,9.4L12.6,12L10,14.6L11.4,16ZM9,20q-0.47,0-0.9-0.21Q7.68,19.58 7.4,19.2L2,12L7.4,4.8Q7.68,4.42 8.1,4.21Q8.53,4 9,4H20q0.83,0 1.41,0.59Q22,5.18 22,6V18q0,0.82-0.59,1.41T20,20H9ZM4.5,12L9,18H20V6H9L4.5,12Zm10,0Z";
     private static final String CONSTANTS = "M6,20l1-4H3l0.5-2h4l1-4h-4L5,8H9l1-4h2L11,8h4l1-4h2L17,8h4l-0.5,2h-4l-1,4h4L19,16H15l-1,4H12l1-4H9L8,20H6Zm3.5-6h4l1-4h-4l-1,4Z";
@@ -18,9 +19,13 @@ import io.github.humbleui.skija.Path;
     private static final String INFO = "M11,17h2V11H11v6Zm1.71-8.29Q13,8.42 13,8q0-0.43-0.29-0.71T12,7T11.29,7.29T11,8q0,0.42 0.29,0.71T12,9t0.71-0.29ZM12,22q-2.07,0-3.9-0.79q-1.82-0.79-3.17-2.14Q3.58,17.73 2.79,15.9T2,12Q2,9.92 2.79,8.1Q3.58,6.27 4.93,4.93Q6.28,3.57 8.1,2.79Q9.93,2 12,2t3.9,0.79t3.17,2.14q1.35,1.35 2.14,3.17Q22,9.92 22,12t-0.79,3.9t-2.14,3.17q-1.35,1.35-3.17,2.14T12,22Zm0-2q3.35,0 5.68-2.32T20,12T17.68,6.32T12,4T6.33,6.32T4,12t2.33,5.68T12,20Zm0-8Z";
     private static final String WARNING = "M1,21L12,2L23,21H1Zm3.45-2h15.1L12,6L4.45,19Zm8.26-1.29Q13,17.43 13,17t-0.29-0.71T12,16t-0.71,0.29T11,17t0.29,0.71T12,18t0.71-0.29ZM11,15h2V10H11v5Zm1-2.5Z";
     private static final String ERROR = "M12.71,16.71Q13,16.43 13,16t-0.29-0.71T12,15t-0.71,0.29T11,16t0.29,0.71T12,17t0.71-0.29ZM11,13h2V7H11v6Zm1,9q-2.07,0-3.9-0.79q-1.82-0.79-3.17-2.14Q3.58,17.73 2.79,15.9T2,12Q2,9.92 2.79,8.1Q3.58,6.27 4.93,4.93Q6.28,3.57 8.1,2.79Q9.93,2 12,2t3.9,0.79t3.17,2.14q1.35,1.35 2.14,3.17Q22,9.92 22,12t-0.79,3.9t-2.14,3.17q-1.35,1.35-3.17,2.14T12,22Zm0-2q3.35,0 5.68-2.32T20,12T17.68,6.32T12,4T6.33,6.32T4,12t2.33,5.68T12,20Zm0-8Z";
+    private static final String NODES = "M3,22V15H6V11h5V9H8V2h8V9H13v2h5v4h3v7H13V15h3V13H8v2h3v7H3ZM10,7h4V4H10V7ZM5,20H9V17H5v3Zm10,0h4V17H15v3ZM12,7ZM9,17Zm6,0Z";
+    private static final String SIZE = "M12,21q-3.78,0-6.39-1.16Q3,18.68 3,17V7Q3,5.35 5.64,4.17T12,3t6.36,1.17T21,7V17q0,1.68-2.61,2.84Q15.78,21 12,21ZM12,9.02q2.23,0 4.48-0.64T19,7.02Q18.73,6.3 16.49,5.65T12,5Q9.73,5 7.54,5.64T5,7.02Q5.35,7.77 7.54,8.4T12,9.02ZM12,14q1.05,0 2.03-0.1t1.86-0.29t1.67-0.46q0.79-0.27 1.44-0.63v-3q-0.65,0.35-1.44,0.63q-0.79,0.28-1.67,0.46T14.03,10.9T12,11T9.95,10.9T8.06,10.61Q7.18,10.43 6.4,10.15Q5.63,9.88 5,9.52v3q0.63,0.35 1.4,0.63q0.78,0.28 1.66,0.46T9.95,13.9T12,14Zm0,5q1.15,0 2.34-0.18t2.19-0.46t1.67-0.65q0.68-0.36 0.8-0.74V14.53q-0.65,0.35-1.44,0.63q-0.79,0.27-1.67,0.46T14.03,15.9T12,16T9.95,15.9T8.06,15.61Q7.18,15.43 6.4,15.15T5,14.53V17q0.13,0.38 0.79,0.73t1.66,0.64t2.2,0.46T12,19Z";
 
     private final Path save = Path.makeFromSVGString(SAVE);
     private final Path close = Path.makeFromSVGString(CLOSE);
+    private final Path nodes = Path.makeFromSVGString(NODES);
+    private final Path size = Path.makeFromSVGString(SIZE);
     private final Map<Category, Path> categories = new EnumMap<>(Category.class);
     private final Map<Toasts.Type, Path> toastIcons = new EnumMap<>(Toasts.Type.class);
 
@@ -41,6 +46,14 @@ import io.github.humbleui.skija.Path;
 
     void close(Canvas c, Paint paint, float x, float y, float size) {
         draw(c, close, paint, x, y, size);
+    }
+
+    void nodes(Canvas c, Paint paint, float x, float y, float s) {
+        draw(c, nodes, paint, x, y, s);
+    }
+
+    void size(Canvas c, Paint paint, float x, float y, float s) {
+        draw(c, size, paint, x, y, s);
     }
 
     void category(Canvas c, Paint paint, Category cat, float x, float y, float size) {
@@ -64,6 +77,8 @@ import io.github.humbleui.skija.Path;
     public void close() {
         save.close();
         close.close();
+        nodes.close();
+        size.close();
         categories.values().forEach(Path::close);
         toastIcons.values().forEach(Path::close);
     }

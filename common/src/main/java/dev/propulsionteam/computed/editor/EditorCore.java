@@ -43,7 +43,6 @@ public class EditorCore implements AutoCloseable {
     private static final float HEADER_H = 14f;
     private static final float ENTRY_H = 12f;
     private static final float GRILL_STEP = 3.5f;
-    /** Right-hand strip of the sidebar reserved for the scroll bar. */
     private static final float SCROLL_GUTTER = 10f;
     private static final float TRACK_W = 3f;
     private static final float THUMB_W = 6f;
@@ -52,6 +51,16 @@ public class EditorCore implements AutoCloseable {
     private static final float ARROW_H = 32f;
     private static final int KEY_DELETE = 261;
     private static final int KEY_BACKSPACE = 259;
+    private static final int KEY_C = 67;
+    private static final int KEY_V = 86;
+    private static final int KEY_X = 88;
+    private static final int KEY_Y = 89;
+    private static final int KEY_Z = 90;
+    private static final int MOD_SHIFT = 1;
+    private static final int MOD_CTRL = 2;
+    private static final int MOD_SUPER = 8;
+    private static final int HISTORY_LIMIT = 64;
+    private static final String CLIPBOARD_PREFIX = "computed-nodes:";
 
     private enum Mode { NONE, PAN, MOVE, MARQUEE, WIRE, NEW_NODE, SCROLL }
 
@@ -78,8 +87,17 @@ public class EditorCore implements AutoCloseable {
     private byte[] savedState;
     private Map<Integer, NodeValues> live = new HashMap<>();
     private boolean unsaved;
+    private Clipboard clipboard = Clipboard.inMemory();
+    private boolean pasteHeld;
+    private String lastPasted;
+    private int pasteCount;
+
+    private byte[] historyBase;
+    private byte[] historyKey;
+    private final java.util.ArrayDeque<byte[]> undoStack = new java.util.ArrayDeque<>();
+    private final java.util.ArrayDeque<byte[]> redoStack = new java.util.ArrayDeque<>();
+    private int encodedSize;
     private float unsavedT;
-    /** 0 = none, 1 = save, 2 = close: which topbar key is held down. */
     private int pressedKey;
 
     private float width;
@@ -130,6 +148,12 @@ public class EditorCore implements AutoCloseable {
             toasts.error("Couldn't read saved graph", "Started with an empty one");
         }
         savedState = GraphCodec.encode(graph);
+        historyBase = savedState;
+        historyKey = GraphCodec.encodeCanonical(graph);
+    }
+
+    public void setClipboard(Clipboard clipboard) {
+        this.clipboard = clipboard;
     }
 
     public void setSize(float width, float height) {
@@ -284,12 +308,18 @@ public class EditorCore implements AutoCloseable {
 
         sidebarScroll = Math.min(sidebarScroll, maxSidebarScroll());
         live = GraphEvaluator.evaluate(graph);
-        unsaved = !Arrays.equals(GraphCodec.encode(graph), savedState);
+        byte[] encoded = GraphCodec.encode(graph);
+        encodedSize = encoded.length;
+        unsaved = !Arrays.equals(encoded, savedState);
+        if (mode == Mode.NONE && !editor.isActive()) {
+            checkpoint(encoded);
+        }
         float uTarget = unsaved ? 1f : 0f;
         float uStep = dt / 0.28f;
         unsavedT = unsavedT < uTarget ? Math.min(uTarget, unsavedT + uStep) : Math.max(uTarget, unsavedT - uStep);
 
         drawCanvasArea(canvas);
+        drawCapacity(canvas);
         drawSidebar(canvas);
         drawTopbar(canvas);
         drawDragGhost(canvas);
@@ -339,6 +369,67 @@ public class EditorCore implements AutoCloseable {
         draw.gradientRect(c, left, TOPBAR_H, 7, height - TOPBAR_H, left, 0, left + 7, 0,
                 new int[] {0x99000000, 0x00000000});
         c.restore();
+    }
+
+    private void drawCapacity(Canvas c) {
+        int nodes = graph.nodes().size();
+        String nodeText = nodes + " / " + GraphCodec.MAX_NODES + " Nodes";
+        String sizeText = formatKiB(encodedSize) + " / " + (GraphCodec.MAX_ENCODED_BYTES / 1024) + " KiB";
+        int nodeColor = capacityColor((float) nodes / GraphCodec.MAX_NODES);
+        int sizeColor = capacityColor((float) encodedSize / GraphCodec.MAX_ENCODED_BYTES);
+
+        float pad = 3f;
+        float wellH = 11f;
+        float icon = 8f;
+        float textX = 4f + icon + 3f;
+        float nodeW = textX + font.measureTextWidth(nodeText) + 5f;
+        float sizeW = textX + font.measureTextWidth(sizeText) + 5f;
+        float plateW = pad + nodeW + pad + sizeW + pad;
+        float plateH = wellH + pad * 2;
+        float x = sidebarVisibleW() + 10f;
+        float y = height - 10f - plateH;
+
+        draw.shadow(c, x, y + 2f, plateW, plateH, 4f, 0x99000000);
+        draw.fillRRect(c, x, y, plateW, plateH, 4f, SIDEBAR_BASE);
+        draw.brushed(c, x, y, plateW, plateH, 0.8f);
+        draw.hairlineRRect(c, x, y, plateW, plateH, 4f, 0x99000000);
+        draw.line(c, x + 4f, y + 0.6f, x + plateW - 4f, y + 0.6f, 0x1CFFFFFF, 0.5f, true);
+
+        float wy = y + pad;
+        float nx = x + pad;
+        draw.well(c, nx, wy, nodeW, wellH, 2.5f, TITLE_WELL);
+        float iy = wy + (wellH - icon) / 2f;
+        draw.paint.reset();
+        draw.paint.setAntiAlias(true);
+        draw.paint.setColor(nodeColor);
+        icons.nodes(c, draw.paint, nx + 4f, iy, icon);
+        draw.text(c, nodeText, font, nx + textX, wy + wellH / 2f + 0.3f, nodeColor, false);
+        float sx = nx + nodeW + pad;
+        draw.well(c, sx, wy, sizeW, wellH, 2.5f, TITLE_WELL);
+        draw.paint.reset();
+        draw.paint.setAntiAlias(true);
+        draw.paint.setColor(sizeColor);
+        icons.size(c, draw.paint, sx + 4f, iy, icon);
+        draw.text(c, sizeText, font, sx + textX, wy + wellH / 2f + 0.3f, sizeColor, false);
+    }
+
+    private static int capacityColor(float used) {
+        if (used > 1f) {
+            return 0xFFE5606E;
+        }
+        if (used >= 0.8f) {
+            return LED_AMBER;
+        }
+        return NODE_TEXT;
+    }
+
+    private static String formatKiB(int bytes) {
+        float kib = bytes / 1024f;
+        if (bytes == 0) {
+            return "0";
+        }
+        return kib < 10f ? String.format(java.util.Locale.ROOT, "%.1f", kib)
+                : String.valueOf(Math.round(kib));
     }
 
     private void drawPendingWire(Canvas c) {
@@ -937,21 +1028,175 @@ public class EditorCore implements AutoCloseable {
 
     public boolean keyPressed(int key, int modifiers) {
         if (editor.isActive()) {
-            return editor.keyPressed(key, modifiers);
+            return editor.keyPressed(key, modifiers, clipboard);
         }
         if (key == KEY_DELETE || key == KEY_BACKSPACE) {
             if (!selection.isEmpty()) {
-                for (int id : new ArrayList<>(selection)) {
-                    NodeData n = graph.node(id);
-                    if (n != null) {
-                        graph.remove(n);
-                    }
-                }
-                selection.clear();
+                deleteSelection();
                 return true;
             }
         }
+        if ((modifiers & (MOD_CTRL | MOD_SUPER)) != 0 && mode == Mode.NONE) {
+            boolean shift = (modifiers & MOD_SHIFT) != 0;
+            switch (key) {
+                case KEY_C -> copySelection();
+                case KEY_X -> {
+                    if (copySelection()) {
+                        deleteSelection();
+                    }
+                }
+                case KEY_V -> {
+                    if (!pasteHeld) {
+                        pasteHeld = true;
+                        paste();
+                    }
+                }
+                case KEY_Z -> {
+                    if (shift) {
+                        redo();
+                    } else {
+                        undo();
+                    }
+                }
+                case KEY_Y -> redo();
+                default -> {
+                    return false;
+                }
+            }
+            return true;
+        }
         return false;
+    }
+
+    public void keyReleased(int key) {
+        if (key == KEY_V) {
+            pasteHeld = false;
+        }
+    }
+
+    private void deleteSelection() {
+        for (int id : new ArrayList<>(selection)) {
+            NodeData n = graph.node(id);
+            if (n != null) {
+                graph.remove(n);
+            }
+        }
+        selection.clear();
+    }
+
+    // ---- history -----------------------------------------------------------------------------
+
+    private void checkpoint(byte[] encoded) {
+        if (Arrays.equals(encoded, historyBase)) {
+            return;
+        }
+        byte[] key = GraphCodec.encodeCanonical(graph);
+        if (!Arrays.equals(key, historyKey)) {
+            undoStack.push(historyBase);
+            while (undoStack.size() > HISTORY_LIMIT) {
+                undoStack.removeLast();
+            }
+            redoStack.clear();
+            historyKey = key;
+        }
+        historyBase = encoded;
+    }
+
+    private void undo() {
+        travel(undoStack, redoStack);
+    }
+
+    private void redo() {
+        travel(redoStack, undoStack);
+    }
+
+    private void travel(java.util.ArrayDeque<byte[]> from, java.util.ArrayDeque<byte[]> to) {
+        if (from.isEmpty()) {
+            return;
+        }
+        Graph restored;
+        try {
+            restored = GraphCodec.decode(from.peek());
+        } catch (IOException | RuntimeException e) {
+            toasts.error("Couldn't restore that step");
+            from.pop();
+            return;
+        }
+        to.push(historyBase);
+        while (to.size() > HISTORY_LIMIT) {
+            to.removeLast();
+        }
+        historyBase = from.pop();
+        graph = restored;
+        historyKey = GraphCodec.encodeCanonical(graph);
+        selection.clear();
+    }
+
+    // ---- clipboard ---------------------------------------------------------------------------
+
+    private boolean copySelection() {
+        if (selection.isEmpty()) {
+            return false;
+        }
+        Graph sub = new Graph();
+        Map<Integer, Integer> ids = new HashMap<>();
+        for (NodeData n : graph.nodes()) {
+            if (selection.contains(n.id)) {
+                NodeData copy = sub.add(n.type, n.x, n.y);
+                System.arraycopy(n.fields, 0, copy.fields, 0, n.fields.length);
+                ids.put(n.id, copy.id);
+            }
+        }
+        for (Connection conn : graph.connections()) {
+            Integer from = ids.get(conn.fromNode());
+            Integer to = ids.get(conn.toNode());
+            if (from != null && to != null) {
+                Wiring.connect(sub, from, conn.fromPort(), to, conn.toPort());
+            }
+        }
+        clipboard.set(CLIPBOARD_PREFIX + java.util.Base64.getEncoder().encodeToString(GraphCodec.encode(sub)));
+        lastPasted = null;
+        pasteCount = 0;
+        int count = sub.nodes().size();
+        toasts.info("Copied " + count + (count == 1 ? " node" : " nodes"));
+        return true;
+    }
+
+    private void paste() {
+        String text = clipboard.get();
+        Graph source;
+        try {
+            if (text == null || !text.strip().startsWith(CLIPBOARD_PREFIX)) {
+                throw new IOException("Not a node clipboard");
+            }
+            String payload = text.strip().substring(CLIPBOARD_PREFIX.length());
+            source = GraphCodec.decode(java.util.Base64.getDecoder().decode(payload));
+        } catch (IOException | RuntimeException e) {
+            toasts.warning("Nothing to paste", "The clipboard doesn't hold copied nodes");
+            return;
+        }
+        if (source.nodes().isEmpty()) {
+            return;
+        }
+        if (graph.nodes().size() + source.nodes().size() > GraphCodec.MAX_NODES) {
+            toasts.error("Node limit reached", "A computer holds at most " + GraphCodec.MAX_NODES + " nodes");
+            return;
+        }
+        pasteCount = text.equals(lastPasted) ? pasteCount + 1 : 1;
+        lastPasted = text;
+        float offset = CELL * pasteCount;
+
+        selection.clear();
+        Map<Integer, Integer> ids = new HashMap<>();
+        for (NodeData n : source.nodes()) {
+            NodeData placed = graph.add(n.type, snap(n.x + offset), snap(n.y + offset));
+            System.arraycopy(n.fields, 0, placed.fields, 0, n.fields.length);
+            ids.put(n.id, placed.id);
+            selection.add(placed.id);
+        }
+        for (Connection conn : source.connections()) {
+            Wiring.connect(graph, ids.get(conn.fromNode()), conn.fromPort(), ids.get(conn.toNode()), conn.toPort());
+        }
     }
 
     public void setShiftDown(boolean down) {

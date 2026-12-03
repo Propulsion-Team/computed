@@ -23,9 +23,19 @@ public final class GraphCodec {
     private GraphCodec() {}
 
     public static byte[] encode(Graph graph) {
+        return encode(graph, graph.nodes());
+    }
+
+    public static byte[] encodeCanonical(Graph graph) {
+        List<NodeData> ordered = new ArrayList<>(graph.nodes());
+        ordered.sort(java.util.Comparator.comparingInt(n -> n.id));
+        return encode(graph, ordered);
+    }
+
+    private static byte[] encode(Graph graph, List<NodeData> nodes) {
         try {
             Map<NodeType, Integer> palette = new LinkedHashMap<>();
-            for (NodeData n : graph.nodes()) {
+            for (NodeData n : nodes) {
                 palette.putIfAbsent(n.type, palette.size());
             }
 
@@ -35,8 +45,8 @@ public final class GraphCodec {
             for (NodeType type : palette.keySet()) {
                 out.writeUTF(type.id());
             }
-            writeVarInt(out, graph.nodes().size());
-            for (NodeData n : graph.nodes()) {
+            writeVarInt(out, nodes.size());
+            for (NodeData n : nodes) {
                 writeVarInt(out, n.id);
                 writeVarInt(out, palette.get(n.type));
                 out.writeFloat(n.x);

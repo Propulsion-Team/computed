@@ -15,8 +15,12 @@ final class FieldEditor {
     private static final int HOME = 268;
     private static final int END = 269;
     private static final int KEY_A = 65;
+    private static final int KEY_C = 67;
+    private static final int KEY_V = 86;
+    private static final int KEY_X = 88;
     private static final int MOD_SHIFT = 1;
     private static final int MOD_CTRL = 2;
+    private static final int MOD_SUPER = 8;
 
     private NodeData node;
     private int field;
@@ -96,18 +100,36 @@ final class FieldEditor {
             return false;
         }
         PortType type = node.type.fields().get(field).type();
-        if (type == PortType.NUMBER && "0123456789+-.eE".indexOf(c) < 0) {
+        if (type == PortType.NUMBER && !allowedInNumber(c)) {
             return true;
         }
         replaceSelection(String.valueOf(c));
         return true;
     }
 
-    boolean keyPressed(int key, int mods) {
+    private static boolean allowedInNumber(char c) {
+        return "0123456789+-.eE".indexOf(c) >= 0;
+    }
+
+    private String filterPaste(String raw) {
+        StringBuilder out = new StringBuilder();
+        boolean number = node.type.fields().get(field).type() == PortType.NUMBER;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < 32 || c == 127 || (number && !allowedInNumber(c))) {
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    boolean keyPressed(int key, int mods, Clipboard clipboard) {
         if (node == null) {
             return false;
         }
         boolean shift = (mods & MOD_SHIFT) != 0;
+        boolean ctrl = (mods & (MOD_CTRL | MOD_SUPER)) != 0;
         switch (key) {
             case ENTER, KP_ENTER -> commit();
             case ESCAPE -> cancel();
@@ -131,9 +153,28 @@ final class FieldEditor {
             case HOME -> move(0, shift);
             case END -> move(text.length(), shift);
             case KEY_A -> {
-                if ((mods & MOD_CTRL) != 0) {
+                if (ctrl) {
                     anchor = 0;
                     caret = text.length();
+                }
+            }
+            case KEY_C -> {
+                if (ctrl && selStart() != selEnd()) {
+                    clipboard.set(text.substring(selStart(), selEnd()));
+                }
+            }
+            case KEY_X -> {
+                if (ctrl && selStart() != selEnd()) {
+                    clipboard.set(text.substring(selStart(), selEnd()));
+                    replaceSelection("");
+                }
+            }
+            case KEY_V -> {
+                if (ctrl) {
+                    String paste = clipboard.get();
+                    if (paste != null) {
+                        replaceSelection(filterPaste(paste));
+                    }
                 }
             }
             default -> {
