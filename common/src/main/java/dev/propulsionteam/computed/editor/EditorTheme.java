@@ -12,21 +12,27 @@ final class EditorTheme {
     static final int ACCENT = 0xFF7F9CC9;
     static final int SHADOW = 0x66000000;
 
-    static final int GREEN = 0xFF2EA043;
-    static final int GREEN_HOVER = 0xFF3FB950;
-    static final int RED = 0xFFDA3633;
-    static final int RED_HOVER = 0xFFEF4B48;
+    static final int TOPBAR_BASE = 0xFF1B1C20;
+    static final int SIDEBAR_BASE = 0xFF25272C;
+    static final int LED_GREEN = 0xFF4FE07A;
+    static final int LED_AMBER = 0xFFFFAE34;
+    static final int ROW_WELL = 0xFF18191D;
+    static final int TITLE_WELL = 0xFF111214;
+    static final int TREE_LINE = 0xFF4A4E58;
 
     static final int GRID_MINOR = 0x0DFFFFFF;
     static final int GRID_MEDIUM = 0x22FFFFFF;
     static final int GRID_MAJOR = 0x44FFFFFF;
 
-    static final int NODE_BODY = 0xFF23272E;
+    static final int NODE_FACE_TOP = 0xFF31343B;
+    static final int NODE_FACE_PRESSED = 0xFF2A2D33;
+    static final int NODE_FACE_BOTTOM = 0xFF25272D;
+    static final int SELECT_GLOW = 0x556FA4F0;
     static final int NODE_TEXT = 0xFFB8C0CC;
-    static final int NODE_BORDER = 0x33FFFFFF;
-    static final int NODE_SELECTED = 0xFFFFFFFF;
+    static final int NODE_BORDER = 0x99000000;
+    static final int NODE_SELECTED = 0xFF8AB4F8;
     static final int NODE_SHADOW = 0x99000000;
-    static final float NODE_RADIUS = 2f;
+    static final float NODE_RADIUS = 3.5f;
 
     static final float TOPBAR_H = 22f;
     static final float SIDEBAR_W = 128f;

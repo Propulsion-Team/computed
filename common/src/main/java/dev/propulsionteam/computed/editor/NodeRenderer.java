@@ -28,12 +28,23 @@ final class NodeRenderer {
         float pad = NodeLayout.PAD;
         float r = NODE_RADIUS;
 
-        d.shadow(c, n.x, n.y + 2, w, h, r, Draw.withAlpha(NODE_SHADOW, alpha));
-        d.fillRRect(c, n.x, n.y, w, h, r, Draw.withAlpha(NODE_BODY, alpha));
+        // Key cap face; a selected key reads as pressed, so its face is a touch darker.
+        int faceTop = selected ? NODE_FACE_PRESSED : NODE_FACE_TOP;
+        d.gradientRRect(c, n.x, n.y, w, h, r,
+                new int[] {Draw.withAlpha(faceTop, alpha), Draw.withAlpha(NODE_FACE_BOTTOM, alpha)}, null);
         c.save();
         c.clipRRect(RRect.makeXYWH(n.x, n.y, w, h, r), true);
-        d.fillRect(c, n.x, n.y, w, CELL, Draw.withAlpha(type.category().color(), alpha));
+        int cat = type.category().color();
+        d.gradientRect(c, n.x, n.y, w, CELL, n.x, n.y, n.x, n.y + CELL,
+                new int[] {Draw.withAlpha(Draw.lighten(cat, 0.14f), alpha), Draw.withAlpha(cat, alpha)});
+        d.line(c, n.x, n.y + 0.25f, n.x + w, n.y + 0.25f, Draw.withAlpha(0x30FFFFFF, alpha), 0.5f, true);
+        d.line(c, n.x, n.y + CELL - 0.25f, n.x + w, n.y + CELL - 0.25f, Draw.withAlpha(0x80000000, alpha), 0.5f, true);
         c.restore();
+        if (selected) {
+            d.strokeRRect(c, n.x, n.y, w, h, r, NODE_SELECTED, 1f);
+        } else {
+            d.hairlineRRect(c, n.x, n.y, w, h, r, Draw.withAlpha(NODE_BORDER, alpha));
+        }
         d.text(c, type.title(), font, n.x + pad, n.y + CELL / 2f, Draw.withAlpha(0xFFFFFFFF, alpha), false);
 
         int text = Draw.withAlpha(NODE_TEXT, alpha);
@@ -54,14 +65,26 @@ final class NodeRenderer {
         }
         if (type.isView()) {
             NodeLayout.Box box = NodeLayout.viewBox(n);
-            d.fillRRect(c, box.x(), box.y(), box.w(), box.h(), 1.5f, Draw.withAlpha(BOX, alpha));
+            recess(d, c, box, alpha);
             Object value = live == null ? null : live.inputs()[0];
             PortType pt = type.inputs().get(0).type();
             String shown = value == null ? "-" : pt.format(value);
             clippedText(d, c, font, box, shown, valueColor(pt, value, alpha), box.x() + 4);
         }
-        d.strokeRRect(c, n.x, n.y, w, h, r, selected ? NODE_SELECTED : Draw.withAlpha(NODE_BORDER, alpha),
-                selected ? 1.5f : 1f);
+    }
+
+    /**
+     * Drop shadow and selection glow. Drawn for every node before any node body, so shadows
+     * only ever fall on the canvas, never on another node.
+     */
+    static void drawShadow(Draw d, Canvas c, NodeData n, boolean selected, float alpha) {
+        float w = NodeLayout.WIDTH;
+        float h = NodeLayout.height(n.type);
+        float r = NODE_RADIUS;
+        if (selected) {
+            d.shadow(c, n.x - 1, n.y - 1, w + 2, h + 2, r + 1, Draw.withAlpha(SELECT_GLOW, alpha));
+        }
+        d.shadow(c, n.x, n.y + 2f, w, h, r, Draw.withAlpha(NODE_SHADOW, alpha));
     }
 
     private static boolean hasOutputWire(Graph graph, NodeData n, int port) {
@@ -90,9 +113,9 @@ final class NodeRenderer {
         NodeLayout.Box box = NodeLayout.fieldBox(n, index);
         PortType type = n.type.fields().get(index).type();
         boolean editing = editor != null && editor.isEditing(n, index);
-        d.fillRRect(c, box.x(), box.y(), box.w(), box.h(), 1.5f, Draw.withAlpha(BOX, alpha));
+        recess(d, c, box, alpha);
         if (editing) {
-            d.strokeRRect(c, box.x(), box.y(), box.w(), box.h(), 1.5f, ACCENT, 1f);
+            d.strokeRRect(c, box.x(), box.y(), box.w(), box.h(), 2f, ACCENT, 1f);
             float offset = editor.scrollOffset(font, box);
             c.save();
             c.clipRect(Rect.makeXYWH(box.x() + 1, box.y() + 1, box.w() - 2, box.h() - 2));
@@ -113,6 +136,14 @@ final class NodeRenderer {
         clippedText(d, c, font, box, type.format(value), valueColor(type, value, alpha), box.x() + 4);
     }
 
+    private static void recess(Draw d, Canvas c, NodeLayout.Box box, float alpha) {
+        if (alpha >= 1f) {
+            d.well(c, box.x(), box.y(), box.w(), box.h(), 2f, BOX);
+        } else {
+            d.fillRRect(c, box.x(), box.y(), box.w(), box.h(), 2f, Draw.withAlpha(BOX, alpha));
+        }
+    }
+
     private static void clippedText(Draw d, Canvas c, Font font, NodeLayout.Box box, String text, int color, float x) {
         c.save();
         c.clipRect(Rect.makeXYWH(box.x() + 1, box.y(), box.w() - 2, box.h()));
@@ -125,7 +156,7 @@ final class NodeRenderer {
         if (connected) {
             d.circle(c, x, y, 3.5f, color, false, 0);
         } else {
-            d.circle(c, x, y, 3.5f, Draw.withAlpha(NODE_BODY, alpha), false, 0);
+            d.circle(c, x, y, 3.5f, Draw.withAlpha(NODE_FACE_BOTTOM, alpha), false, 0);
             d.circle(c, x, y, 3.2f, color, true, 1.2f);
         }
     }

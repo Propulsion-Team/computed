@@ -37,17 +37,25 @@ import io.github.humbleui.types.Rect;
 public class EditorCore implements AutoCloseable {
     private static final float MIN_ZOOM = 0.25f;
     private static final float MAX_ZOOM = 3f;
-    private static final float PILL_W = 38f;
-    private static final float PILL_H = 14f;
+    private static final float BTN_H = 15f;
+    private static final float ICON = 9f;
+    private static final float TITLE_H = 16f;
+    private static final float HEADER_H = 14f;
+    private static final float ENTRY_H = 12f;
+    private static final float GRILL_STEP = 3.5f;
+    /** Right-hand strip of the sidebar reserved for the scroll bar. */
+    private static final float SCROLL_GUTTER = 10f;
+    private static final float TRACK_W = 3f;
+    private static final float THUMB_W = 6f;
+    private static final float THUMB_MIN_H = 16f;
     private static final float ARROW_W = 10f;
     private static final float ARROW_H = 32f;
     private static final int KEY_DELETE = 261;
     private static final int KEY_BACKSPACE = 259;
-    private static final int UNSAVED_COLOR = 0xFFE0B04A;
 
-    private enum Mode { NONE, PAN, MOVE, MARQUEE, WIRE, NEW_NODE }
+    private enum Mode { NONE, PAN, MOVE, MARQUEE, WIRE, NEW_NODE, SCROLL }
 
-    private record Row(Category category, NodeType type, float x, float y, float w, float h) {
+    private record Row(Category category, NodeType type, float x, float y, float w, float h, boolean last) {
         boolean isHeader() {
             return type == null;
         }
@@ -62,12 +70,16 @@ public class EditorCore implements AutoCloseable {
     private final Consumer<byte[]> onSave;
     private final Runnable onClose;
     private final Draw draw = new Draw();
+    private final Icons icons = new Icons();
     private final FieldEditor editor = new FieldEditor();
 
     private Graph graph;
     private byte[] savedState;
     private Map<Integer, NodeValues> live = new HashMap<>();
     private boolean unsaved;
+    private float unsavedT;
+    /** 0 = none, 1 = save, 2 = close: which topbar key is held down. */
+    private int pressedKey;
 
     private float width;
     private float height;
@@ -81,6 +93,7 @@ public class EditorCore implements AutoCloseable {
     private boolean sidebarOpen = true;
     private float sidebarT = 1f;
     private float sidebarScroll;
+    private float scrollGrab;
     private long lastFrameNanos;
 
     private Mode mode = Mode.NONE;
@@ -124,6 +137,7 @@ public class EditorCore implements AutoCloseable {
 
     @Override
     public void close() {
+        icons.close();
         draw.close();
     }
 
@@ -156,16 +170,20 @@ public class EditorCore implements AutoCloseable {
         return inRect(mx, my, arrowX(), arrowY(), ARROW_W, ARROW_H);
     }
 
+    private float btnW() {
+        return 6f + Math.max(font.measureTextWidth("Save"), font.measureTextWidth("Close")) + 4f + ICON + 6f;
+    }
+
     private float closeX() {
-        return width - 6 - PILL_W;
+        return width - 6 - btnW();
     }
 
     private float saveX() {
-        return closeX() - 5 - PILL_W;
+        return closeX() - 5 - btnW();
     }
 
     private float pillY() {
-        return (TOPBAR_H - PILL_H) / 2f;
+        return (TOPBAR_H - BTN_H) / 2f;
     }
 
     private static boolean inRect(double mx, double my, float x, float y, float w, float h) {
@@ -178,19 +196,19 @@ public class EditorCore implements AutoCloseable {
 
     private List<Row> sidebarRows() {
         List<Row> rows = new ArrayList<>();
-        float x = sidebarVisibleW() - SIDEBAR_W + 6;
-        float w = SIDEBAR_W - 12;
-        float y = TOPBAR_H + 6 - sidebarScroll;
+        float x = sidebarVisibleW() - SIDEBAR_W;
+        float y = TOPBAR_H + 4 - sidebarScroll;
         for (Category cat : Category.values()) {
-            rows.add(new Row(cat, null, x, y, w, 16));
-            y += 18;
+            rows.add(new Row(cat, null, x, y, SIDEBAR_W - SCROLL_GUTTER, HEADER_H, false));
+            y += HEADER_H;
             if (!collapsed.contains(cat.name())) {
-                for (NodeType type : NodeRegistry.inCategory(cat)) {
-                    rows.add(new Row(cat, type, x + 6, y, w - 6, 18));
-                    y += 20;
+                List<NodeType> types = NodeRegistry.inCategory(cat);
+                for (int i = 0; i < types.size(); i++) {
+                    rows.add(new Row(cat, types.get(i), x, y, SIDEBAR_W - SCROLL_GUTTER, ENTRY_H, i == types.size() - 1));
+                    y += ENTRY_H;
                 }
             }
-            y += 4;
+            y += 3;
         }
         return rows;
     }
@@ -198,7 +216,52 @@ public class EditorCore implements AutoCloseable {
     private float sidebarContentHeight() {
         List<Row> rows = sidebarRows();
         Row last = rows.get(rows.size() - 1);
-        return last.y() + last.h() + sidebarScroll + 6 - TOPBAR_H;
+        return last.y() + last.h() + sidebarScroll + 4 - TOPBAR_H;
+    }
+
+    private float maxSidebarScroll() {
+        return Math.max(0, sidebarContentHeight() - (height - TOPBAR_H));
+    }
+
+    private float trackCenterX() {
+        return sidebarVisibleW() - SCROLL_GUTTER / 2f - 0.5f;
+    }
+
+    private float trackTop() {
+        return TOPBAR_H + 5;
+    }
+
+    private float trackH() {
+        return height - TOPBAR_H - 10;
+    }
+
+    private float thumbH() {
+        float content = sidebarContentHeight();
+        float view = height - TOPBAR_H;
+        if (content <= view) {
+            return trackH();
+        }
+        return Math.max(THUMB_MIN_H, trackH() * view / content);
+    }
+
+    private float thumbY() {
+        float max = maxSidebarScroll();
+        return trackTop() + (max <= 0 ? 0 : (trackH() - thumbH()) * sidebarScroll / max);
+    }
+
+    private boolean inScrollbar(double mx, double my) {
+        return inRect(mx, my, sidebarVisibleW() - SCROLL_GUTTER, trackTop(), SCROLL_GUTTER - 1, trackH());
+    }
+
+    private void dragThumb(float my) {
+        float max = maxSidebarScroll();
+        float range = trackH() - thumbH();
+        if (max <= 0 || range <= 0) {
+            sidebarScroll = 0;
+            return;
+        }
+        float t = (my - scrollGrab - trackTop()) / range;
+        sidebarScroll = Math.max(0, Math.min(max, t * max));
     }
 
     public void paint(Canvas canvas, float mouseX, float mouseY) {
@@ -212,8 +275,12 @@ public class EditorCore implements AutoCloseable {
         float step = dt / 0.18f;
         sidebarT = sidebarT < target ? Math.min(target, sidebarT + step) : Math.max(target, sidebarT - step);
 
+        sidebarScroll = Math.min(sidebarScroll, maxSidebarScroll());
         live = GraphEvaluator.evaluate(graph);
         unsaved = !Arrays.equals(GraphCodec.encode(graph), savedState);
+        float uTarget = unsaved ? 1f : 0f;
+        float uStep = dt / 0.28f;
+        unsavedT = unsavedT < uTarget ? Math.min(uTarget, unsavedT + uStep) : Math.max(uTarget, unsavedT - uStep);
 
         drawCanvasArea(canvas);
         drawSidebar(canvas);
@@ -242,6 +309,9 @@ public class EditorCore implements AutoCloseable {
             drawPendingWire(c);
         }
         for (NodeData n : graph.nodes()) {
+            NodeRenderer.drawShadow(draw, c, n, selection.contains(n.id), 1f);
+        }
+        for (NodeData n : graph.nodes()) {
             NodeRenderer.draw(draw, c, font, graph, n, live.get(n.id), selection.contains(n.id), editor, 1f);
         }
         if (mode == Mode.MARQUEE) {
@@ -253,6 +323,13 @@ public class EditorCore implements AutoCloseable {
             draw.strokeRect(c, x0, y0, x1 - x0, y1 - y0, 0xAA5CC8FF, 1f / zoom);
         }
         c.restore();
+
+        // The canvas is a screen set into the deck: the bezel casts shadow onto its top and left edges.
+        float left = sidebarVisibleW();
+        draw.gradientRect(c, left, TOPBAR_H, width - left, 7, 0, TOPBAR_H, 0, TOPBAR_H + 7,
+                new int[] {0x99000000, 0x00000000});
+        draw.gradientRect(c, left, TOPBAR_H, 7, height - TOPBAR_H, left, 0, left + 7, 0,
+                new int[] {0x99000000, 0x00000000});
         c.restore();
     }
 
@@ -313,47 +390,90 @@ public class EditorCore implements AutoCloseable {
 
     private void drawSidebar(Canvas c) {
         float vis = sidebarVisibleW();
+        drawArrowTab(c);
         if (vis > 0.5f) {
             float sx = vis - SIDEBAR_W;
             c.save();
             c.clipRect(Rect.makeXYWH(0, TOPBAR_H, vis, height - TOPBAR_H));
-            draw.fillRect(c, sx, TOPBAR_H, SIDEBAR_W, height - TOPBAR_H, PANEL);
+            draw.fillRect(c, sx, TOPBAR_H, SIDEBAR_W, height - TOPBAR_H, SIDEBAR_BASE);
+            draw.brushed(c, sx, TOPBAR_H, SIDEBAR_W, height - TOPBAR_H, 0.8f);
+            float lineX = 0;
+            float lineTop = 0;
             for (Row row : sidebarRows()) {
-                if (row.y() + row.h() < TOPBAR_H || row.y() > height) {
-                    continue;
-                }
                 boolean hover = row.contains(mouseX, mouseY) && mode == Mode.NONE;
-                draw.fillRRect(c, row.x(), row.y(), row.w(), row.h(), 3, hover ? CARD_HOVER : CARD);
-                if (!row.isHeader()) {
-                    draw.strokeRRect(c, row.x(), row.y(), row.w(), row.h(), 3, CARD_BORDER, 1f);
+                if (hover) {
+                    draw.well(c, row.x() + 2, row.y() + 0.5f, row.w() - 3, row.h() - 1, 3f, ROW_WELL);
                 }
-                c.save();
-                c.clipRRect(RRect.makeXYWH(row.x(), row.y(), row.w(), row.h(), 3), true);
-                draw.fillRect(c, row.x(), row.y(), 3, row.h(), row.category().color());
-                c.restore();
+                float cy = row.y() + row.h() / 2f;
                 if (row.isHeader()) {
+                    int tint = Draw.lighten(row.category().color(), 0.45f);
+                    float iy = row.y() + (row.h() - ICON) / 2f;
+                    draw.paint.reset();
+                    draw.paint.setAntiAlias(true);
+                    draw.paint.setColor(tint);
+                    icons.category(c, draw.paint, row.category(), row.x() + 4, iy, ICON);
+                    draw.text(c, row.category().title(), titleFont, row.x() + 17, cy, TEXT, false);
                     boolean closed = collapsed.contains(row.category().name());
-                    chevron(c, row.x() + 10, row.y() + row.h() / 2f, closed ? 0 : 1, TEXT_DIM);
-                    draw.text(c, row.category().title(), titleFont, row.x() + 18, row.y() + row.h() / 2f, TEXT, false);
+                    chevron(c, row.x() + row.w() - 7, cy, closed ? 0 : 1, TEXT_DIM);
+                    lineX = Math.round(row.x() + 4 + ICON / 2f) + 0.5f;
+                    lineTop = Math.round(iy + ICON);
                 } else {
-                    draw.text(c, row.type().title(), font, row.x() + 10, row.y() + row.h() / 2f, TEXT, false);
+                    float branchEnd = row.x() + 17;
+                    draw.dashedLine(c, lineX, Math.round(cy) + 0.5f, branchEnd, Math.round(cy) + 0.5f, TREE_LINE, 1f, 1f);
+                    if (row.last()) {
+                        draw.dashedLine(c, lineX, lineTop, lineX, Math.round(cy) + 1f, TREE_LINE, 1f, 1f);
+                    }
+                    draw.text(c, row.type().title(), font, row.x() + 20, cy, hover ? TEXT : NODE_TEXT, false);
                 }
             }
+            drawScrollbar(c);
             c.restore();
-            draw.line(c, vis, TOPBAR_H, vis, height, PANEL_BORDER, 1f, false);
+            // Single groove where the palm rest meets the screen.
+            draw.line(c, vis - 1f, TOPBAR_H, vis - 1f, height, 0xFF0A0B0D, 1f, false);
+            draw.line(c, vis, TOPBAR_H, vis, height, 0x14FFFFFF, 1f, false);
         }
-        drawArrowTab(c);
     }
 
+    /** Recessed slot with a ridged key-cap thumb riding in it. */
+    private void drawScrollbar(Canvas c) {
+        float cx = trackCenterX();
+        draw.well(c, cx - TRACK_W / 2f, trackTop(), TRACK_W, trackH(), TRACK_W / 2f, 0xFF0B0C0E);
+
+        boolean scrollable = maxSidebarScroll() > 0;
+        float h = thumbH();
+        float y = thumbY();
+        float x = cx - THUMB_W / 2f;
+        float r = THUMB_W / 2f;
+        boolean active = mode == Mode.SCROLL
+                || (mode == Mode.NONE && inRect(mouseX, mouseY, x - 2, y, THUMB_W + 4, h));
+        draw.fillRRect(c, x, y + 1f, THUMB_W, h, r, 0x80000000);
+        int top = !scrollable ? 0xFF3E4046 : active ? 0xFF62666F : 0xFF51545C;
+        int bottom = !scrollable ? 0xFF303237 : active ? 0xFF45484F : 0xFF393B41;
+        draw.gradientRRect(c, x, y, THUMB_W, h, r, new int[] {top, bottom}, null);
+        draw.hairlineRRect(c, x, y, THUMB_W, h, r, 0x99000000);
+        draw.line(c, x + r, y + 0.6f, x + THUMB_W - r, y + 0.6f, 0x26FFFFFF, 0.5f, true);
+
+        // Grip ridges across the middle of the thumb.
+        float mid = Math.round(y + h / 2f);
+        for (int i = -2; i <= 2; i++) {
+            float ry = mid + i * 1.6f;
+            draw.line(c, x + 1.3f, ry - 0.25f, x + THUMB_W - 1.3f, ry - 0.25f, 0x99000000, 0.5f, true);
+            draw.line(c, x + 1.3f, ry + 0.25f, x + THUMB_W - 1.3f, ry + 0.25f, 0x24FFFFFF, 0.5f, true);
+        }
+    }
+
+    /** Sidebar toggle: a palm-rest tab on the sidebar edge, drawn beneath the sidebar. */
     private void drawArrowTab(Canvas c) {
         float x = arrowX();
         float y = arrowY();
         boolean hover = inArrow(mouseX, mouseY);
-        c.save();
-        c.clipRect(Rect.makeXYWH(x, y, ARROW_W + 2, ARROW_H));
-        draw.fillRRect(c, x - 6, y, ARROW_W + 6, ARROW_H, 4, hover ? CARD_HOVER : PANEL);
-        draw.strokeRRect(c, x - 6, y, ARROW_W + 6, ARROW_H, 4, PANEL_BORDER, 1f);
-        c.restore();
+        draw.shadow(c, x - 2, y + 1, ARROW_W + 2, ARROW_H, 4, 0x80000000);
+        draw.fillRRect(c, x - 6, y, ARROW_W + 6, ARROW_H, 4, SIDEBAR_BASE);
+        draw.brushed(c, x, y, ARROW_W, ARROW_H, 0.8f);
+        draw.hairlineRRect(c, x - 6, y, ARROW_W + 6, ARROW_H, 4, 0xCC000000);
+        if (!hover) {
+            draw.line(c, x, y + 0.75f, x + ARROW_W - 3, y + 0.75f, 0x14FFFFFF, 0.5f, true);
+        }
         chevron(c, x + ARROW_W / 2f - 1, y + ARROW_H / 2f, sidebarOpen ? 2 : 3, hover ? TEXT : TEXT_DIM);
     }
 
@@ -375,29 +495,106 @@ public class EditorCore implements AutoCloseable {
     }
 
     private void drawTopbar(Canvas c) {
-        draw.fillRect(c, 0, 0, width, TOPBAR_H, PANEL);
-        draw.line(c, 0, TOPBAR_H, width, TOPBAR_H, PANEL_BORDER, 1f, false);
+        draw.fillRect(c, 0, 0, width, TOPBAR_H, TOPBAR_BASE);
+        draw.brushed(c, 0, 0, width, TOPBAR_H, 1f);
+        drawGrill(c);
+        draw.line(c, 0, TOPBAR_H - 0.5f, width, TOPBAR_H - 0.5f, 0xFF050506, 1f, false);
+        draw.line(c, 0, TOPBAR_H + 0.5f, width, TOPBAR_H + 0.5f, PANEL_BORDER, 1f, false);
 
-        String title = "Computer";
-        String suffix = unsaved ? " - Unsaved *" : "";
-        float tw = titleFont.measureTextWidth(title);
-        float tx = width / 2f - (tw + titleFont.measureTextWidth(suffix)) / 2f;
-        draw.text(c, title, titleFont, tx, TOPBAR_H / 2f, TEXT, false);
-        if (unsaved) {
-            draw.text(c, suffix, titleFont, tx + tw, TOPBAR_H / 2f, UNSAVED_COLOR, false);
-        }
-
-        pill(c, saveX(), "Save", GREEN, GREEN_HOVER);
-        pill(c, closeX(), "Close", RED, RED_HOVER);
+        drawTitlePill(c);
+        drawKey(c, saveX(), "Save", 1);
+        drawKey(c, closeX(), "Close", 2);
     }
 
-    private void pill(Canvas c, float x, String label, int color, int hoverColor) {
-        float y = pillY();
-        boolean hover = inRect(mouseX, mouseY, x, y, PILL_W, PILL_H);
-        draw.fillRRect(c, x, y, PILL_W, PILL_H, PILL_H / 2f, Draw.withAlpha(color, hover ? 0.38f : 0.18f));
-        draw.strokeRRect(c, x, y, PILL_W, PILL_H, PILL_H / 2f, hover ? hoverColor : color, 1f);
-        float tw = font.measureTextWidth(label);
-        draw.text(c, label, font, x + PILL_W / 2f - tw / 2f, y + PILL_H / 2f, hoverColor, false);
+    /** Dot grid of speaker holes, each with a faint lower-right lip catching light. */
+    private void drawGrill(Canvas c) {
+        int cols = (int) (width / GRILL_STEP);
+        int rows = (int) ((TOPBAR_H - 1) / GRILL_STEP);
+        float ox = (width - (cols - 1) * GRILL_STEP) / 2f;
+        float oy = (TOPBAR_H - (rows - 1) * GRILL_STEP) / 2f;
+        for (int r = 0; r < rows; r++) {
+            float y = oy + r * GRILL_STEP;
+            for (int col = 0; col < cols; col++) {
+                float x = ox + col * GRILL_STEP;
+                draw.circle(c, x + 0.25f, y + 0.4f, 0.8f, 0x1CFFFFFF, false, 0f);
+                draw.circle(c, x, y, 0.75f, 0xFF050607, false, 0f);
+            }
+        }
+    }
+
+    private void drawTitlePill(Canvas c) {
+        String title = "Computer";
+        float tw = titleFont.measureTextWidth(title);
+        float led = 9f;
+        float w = 10f + led + tw + 11f;
+        float h = TITLE_H;
+        float x = Math.round(width / 2f - w / 2f);
+        float y = (TOPBAR_H - h) / 2f - 0.5f;
+        float r = h / 2f;
+
+        draw.well(c, x, y, w, h, r, TITLE_WELL);
+        float cy = y + h / 2f + 0.3f;
+        drawLed(c, x + 10f, y + h / 2f);
+        draw.text(c, title, titleFont, x + 10f + led, cy, TEXT, false);
+    }
+
+    /** Status light: amber while there are unsaved changes, green once saved. */
+    private void drawLed(Canvas c, float cx, float cy) {
+        float e = unsavedT * unsavedT * (3f - 2f * unsavedT);
+        int color = lerpColor(LED_GREEN, LED_AMBER, e);
+        float pulse = unsaved ? 0.75f + 0.25f * (float) Math.sin(System.currentTimeMillis() / 380.0) : 0.6f;
+        draw.circle(c, cx, cy + 0.4f, 2.6f, 0x14FFFFFF, false, 0f);
+        draw.circle(c, cx, cy, 2.6f, 0xFF050506, false, 0f);
+        draw.shadow(c, cx - 2.5f, cy - 2.5f, 5f, 5f, 2.5f, Draw.withAlpha(color, 0.55f * pulse));
+        draw.circle(c, cx, cy, 1.8f, lerpColor(0xFF000000, color, 0.55f + 0.45f * pulse), false, 0f);
+        draw.circle(c, cx - 0.5f, cy - 0.6f, 0.6f, 0x90FFFFFF, false, 0f);
+    }
+
+    private static int lerpColor(int a, int b, float t) {
+        int ar = (a >> 16) & 0xFF;
+        int ag = (a >> 8) & 0xFF;
+        int ab = a & 0xFF;
+        int r = ar + Math.round((((b >> 16) & 0xFF) - ar) * t);
+        int g = ag + Math.round((((b >> 8) & 0xFF) - ag) * t);
+        int bl = ab + Math.round(((b & 0xFF) - ab) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    /** Laptop-style key cap with a label on the left and its glyph on the right. */
+    private void drawKey(Canvas c, float x, String label, int id) {
+        float w = btnW();
+        float h = BTN_H;
+        boolean down = pressedKey == id;
+        boolean hover = inRect(mouseX, mouseY, x, pillY(), w, h);
+        float y = pillY() + (down ? 1f : 0f);
+        float r = 3.5f;
+
+        draw.fillRRect(c, x, pillY() + 1f, w, h, r, 0x99000000);
+        int top = hover ? 0xFF5D616A : 0xFF4E5159;
+        int bottom = hover ? 0xFF43464D : 0xFF35373D;
+        if (down) {
+            int t = top;
+            top = bottom;
+            bottom = t;
+        }
+        draw.gradientRRect(c, x, y, w, h, r, new int[] {top, bottom}, null);
+        draw.hairlineRRect(c, x, y, w, h, r, 0x80000000);
+        if (!down) {
+            draw.line(c, x + r, y + 0.5f, x + w - r, y + 0.5f, 0x26FFFFFF, 0.5f, true);
+        }
+
+        float cy = y + h / 2f;
+        draw.text(c, label, font, x + 6, cy, TEXT, false);
+        float ix = x + w - 6 - ICON;
+        float iy = cy - ICON / 2f;
+        draw.paint.reset();
+        draw.paint.setAntiAlias(true);
+        draw.paint.setColor(TEXT);
+        if (id == 1) {
+            icons.save(c, draw.paint, ix, iy, ICON);
+        } else {
+            icons.close(c, draw.paint, ix, iy, ICON);
+        }
     }
 
     private void drawDragGhost(Canvas c) {
@@ -408,6 +605,7 @@ public class EditorCore implements AutoCloseable {
         c.translate(mouseX, mouseY);
         c.scale(zoom, zoom);
         NodeData ghost = new NodeData(-1, dragType, -NodeLayout.WIDTH / 2f, -CELL / 2f);
+        NodeRenderer.drawShadow(draw, c, ghost, false, 0.75f);
         NodeRenderer.draw(draw, c, font, null, ghost, null, false, null, 0.75f);
         c.restore();
     }
@@ -430,9 +628,11 @@ public class EditorCore implements AutoCloseable {
         }
         if (my < TOPBAR_H) {
             if (button == 0) {
-                if (inRect(mx, my, closeX(), pillY(), PILL_W, PILL_H)) {
+                if (inRect(mx, my, closeX(), pillY(), btnW(), BTN_H)) {
+                    pressedKey = 2;
                     onClose.run();
-                } else if (inRect(mx, my, saveX(), pillY(), PILL_W, PILL_H)) {
+                } else if (inRect(mx, my, saveX(), pillY(), btnW(), BTN_H)) {
+                    pressedKey = 1;
                     save();
                 }
             }
@@ -443,6 +643,15 @@ public class EditorCore implements AutoCloseable {
             return true;
         }
         if (inSidebar(mx, my)) {
+            if (button == 0 && inScrollbar(mx, my)) {
+                float ty = thumbY();
+                float th = thumbH();
+                // Grab the thumb where pressed; a press on the bare track centres the thumb there.
+                scrollGrab = my >= ty && my < ty + th ? (float) my - ty : th / 2f;
+                mode = Mode.SCROLL;
+                dragThumb((float) my);
+                return true;
+            }
             if (button == 0) {
                 for (Row row : sidebarRows()) {
                     if (!row.contains(mx, my)) {
@@ -600,6 +809,7 @@ public class EditorCore implements AutoCloseable {
                 }
             }
             case MARQUEE -> updateMarquee();
+            case SCROLL -> dragThumb((float) my);
             default -> {
             }
         }
@@ -621,6 +831,7 @@ public class EditorCore implements AutoCloseable {
     }
 
     public boolean mouseReleased(double mx, double my, int button) {
+        pressedKey = 0;
         float wx = worldX((float) mx);
         float wy = worldY((float) my);
         switch (mode) {
@@ -673,7 +884,7 @@ public class EditorCore implements AutoCloseable {
             return false;
         }
         if (inSidebar(mx, my)) {
-            float max = Math.max(0, sidebarContentHeight() - (height - TOPBAR_H));
+            float max = maxSidebarScroll();
             sidebarScroll = Math.max(0, Math.min(max, sidebarScroll - (float) scrollY * 16f));
             return true;
         }
