@@ -49,6 +49,11 @@ public class EditorCore implements AutoCloseable {
     private static final float THUMB_MIN_H = 16f;
     private static final float ARROW_W = 10f;
     private static final float ARROW_H = 32f;
+    private static final float SEARCH_H = 14f;
+    private static final float SEARCH_ICON = 8f;
+    private static final float SEARCH_CLEAR_W = 11f;
+    private static final int SEARCH_HIGHLIGHT = 0xFFFFD27A;
+    private static final int KEY_F = 70;
     private static final int KEY_DELETE = 261;
     private static final int KEY_BACKSPACE = 259;
     private static final int KEY_C = 67;
@@ -64,7 +69,7 @@ public class EditorCore implements AutoCloseable {
 
     private enum Mode { NONE, PAN, MOVE, MARQUEE, WIRE, NEW_NODE, SCROLL }
 
-    private record Row(Category category, NodeType type, float x, float y, float w, float h, boolean last) {
+    private record Row(Category category, NodeType type, float x, float y, float w, float h, boolean last, int match) {
         boolean isHeader() {
             return type == null;
         }
@@ -82,6 +87,8 @@ public class EditorCore implements AutoCloseable {
     private final Icons icons = new Icons();
     private final Toasts toasts = new Toasts();
     private final FieldEditor editor = new FieldEditor();
+    private final SearchField search = new SearchField();
+    private String lastQuery = "";
 
     private Graph graph;
     private byte[] savedState;
@@ -225,19 +232,71 @@ public class EditorCore implements AutoCloseable {
         return my >= TOPBAR_H && mx < sidebarVisibleW();
     }
 
+    private float searchX() {
+        return sidebarVisibleW() - SIDEBAR_W + 5;
+    }
+
+    private float searchY() {
+        return TOPBAR_H + 5;
+    }
+
+    private float searchW() {
+        return SIDEBAR_W - 10;
+    }
+
+    private boolean inSearch(double mx, double my) {
+        return inRect(mx, my, searchX(), searchY(), searchW(), SEARCH_H);
+    }
+
+    private boolean inSearchClear(double mx, double my) {
+        return !search.text().isEmpty()
+                && inRect(mx, my, searchX() + searchW() - SEARCH_CLEAR_W, searchY(), SEARCH_CLEAR_W, SEARCH_H);
+    }
+
+    private float searchTextX() {
+        return searchX() + 5 + SEARCH_ICON + 3;
+    }
+
+    private float searchTextW() {
+        return searchX() + searchW() - (search.text().isEmpty() ? 6 : SEARCH_CLEAR_W) - searchTextX();
+    }
+
+    private float listTop() {
+        return searchY() + SEARCH_H + 4;
+    }
+
+    private static int matchIndex(String title, String query) {
+        return query.isEmpty() ? -1 : title.toLowerCase(java.util.Locale.ROOT).indexOf(query);
+    }
+
     private List<Row> sidebarRows() {
         List<Row> rows = new ArrayList<>();
+        String query = search.query();
+        boolean searching = !query.isEmpty();
         float x = sidebarVisibleW() - SIDEBAR_W;
-        float y = TOPBAR_H + 4 - sidebarScroll;
+        float w = SIDEBAR_W - SCROLL_GUTTER;
+        float y = listTop() + 1 - sidebarScroll;
         for (Category cat : Category.values()) {
-            rows.add(new Row(cat, null, x, y, SIDEBAR_W - SCROLL_GUTTER, HEADER_H, false));
-            y += HEADER_H;
-            if (!collapsed.contains(cat.name())) {
-                List<NodeType> types = NodeRegistry.inCategory(cat);
-                for (int i = 0; i < types.size(); i++) {
-                    rows.add(new Row(cat, types.get(i), x, y, SIDEBAR_W - SCROLL_GUTTER, ENTRY_H, i == types.size() - 1));
-                    y += ENTRY_H;
+            int catMatch = matchIndex(cat.title(), query);
+            List<NodeType> types = new ArrayList<>();
+            List<Integer> matches = new ArrayList<>();
+            if (searching || !collapsed.contains(cat.name())) {
+                for (NodeType type : NodeRegistry.inCategory(cat)) {
+                    int m = matchIndex(type.title(), query);
+                    if (!searching || m >= 0 || catMatch >= 0) {
+                        types.add(type);
+                        matches.add(m);
+                    }
                 }
+            }
+            if (searching && types.isEmpty()) {
+                continue;
+            }
+            rows.add(new Row(cat, null, x, y, w, HEADER_H, false, catMatch));
+            y += HEADER_H;
+            for (int i = 0; i < types.size(); i++) {
+                rows.add(new Row(cat, types.get(i), x, y, w, ENTRY_H, i == types.size() - 1, matches.get(i)));
+                y += ENTRY_H;
             }
             y += 3;
         }
@@ -246,12 +305,15 @@ public class EditorCore implements AutoCloseable {
 
     private float sidebarContentHeight() {
         List<Row> rows = sidebarRows();
+        if (rows.isEmpty()) {
+            return 0;
+        }
         Row last = rows.get(rows.size() - 1);
-        return last.y() + last.h() + sidebarScroll + 4 - TOPBAR_H;
+        return last.y() + last.h() + sidebarScroll + 4 - listTop();
     }
 
     private float maxSidebarScroll() {
-        return Math.max(0, sidebarContentHeight() - (height - TOPBAR_H));
+        return Math.max(0, sidebarContentHeight() - (height - listTop()));
     }
 
     private float trackCenterX() {
@@ -259,16 +321,16 @@ public class EditorCore implements AutoCloseable {
     }
 
     private float trackTop() {
-        return TOPBAR_H + 5;
+        return listTop() + 1;
     }
 
     private float trackH() {
-        return height - TOPBAR_H - 10;
+        return height - trackTop() - 5;
     }
 
     private float thumbH() {
         float content = sidebarContentHeight();
-        float view = height - TOPBAR_H;
+        float view = height - listTop();
         if (content <= view) {
             return trackH();
         }
@@ -306,6 +368,11 @@ public class EditorCore implements AutoCloseable {
         float step = dt / 0.18f;
         sidebarT = sidebarT < target ? Math.min(target, sidebarT + step) : Math.max(target, sidebarT - step);
 
+        String query = search.query();
+        if (!query.equals(lastQuery)) {
+            lastQuery = query;
+            sidebarScroll = 0;
+        }
         sidebarScroll = Math.min(sidebarScroll, maxSidebarScroll());
         live = GraphEvaluator.evaluate(graph);
         byte[] encoded = GraphCodec.encode(graph);
@@ -496,10 +563,14 @@ public class EditorCore implements AutoCloseable {
             c.clipRect(Rect.makeXYWH(0, TOPBAR_H, vis, height - TOPBAR_H));
             draw.fillRect(c, sx, TOPBAR_H, SIDEBAR_W, height - TOPBAR_H, SIDEBAR_BASE);
             draw.brushed(c, sx, TOPBAR_H, SIDEBAR_W, height - TOPBAR_H, 0.8f);
+            boolean searching = !search.query().isEmpty();
+            List<Row> rows = sidebarRows();
+            c.save();
+            c.clipRect(Rect.makeXYWH(0, listTop(), vis, height - listTop()));
             float lineX = 0;
             float lineTop = 0;
-            for (Row row : sidebarRows()) {
-                boolean hover = row.contains(mouseX, mouseY) && mode == Mode.NONE;
+            for (Row row : rows) {
+                boolean hover = row.contains(mouseX, mouseY) && mouseY >= listTop() && mode == Mode.NONE;
                 if (hover) {
                     draw.well(c, row.x() + 2, row.y() + 0.5f, row.w() - 3, row.h() - 1, 3f, ROW_WELL);
                 }
@@ -511,9 +582,11 @@ public class EditorCore implements AutoCloseable {
                     draw.paint.setAntiAlias(true);
                     draw.paint.setColor(tint);
                     icons.category(c, draw.paint, row.category(), row.x() + 4, iy, ICON);
-                    draw.text(c, row.category().title(), titleFont, row.x() + 17, cy, TEXT, false);
-                    boolean closed = collapsed.contains(row.category().name());
-                    chevron(c, row.x() + row.w() - 7, cy, closed ? 0 : 1, TEXT_DIM);
+                    drawMatched(c, row.category().title(), titleFont, row.x() + 17, cy, TEXT, row.match());
+                    if (!searching) {
+                        boolean closed = collapsed.contains(row.category().name());
+                        chevron(c, row.x() + row.w() - 7, cy, closed ? 0 : 1, TEXT_DIM);
+                    }
                     lineX = Math.round(row.x() + 4 + ICON / 2f) + 0.5f;
                     lineTop = Math.round(iy + ICON);
                 } else {
@@ -522,14 +595,83 @@ public class EditorCore implements AutoCloseable {
                     if (row.last()) {
                         draw.dashedLine(c, lineX, lineTop, lineX, Math.round(cy) + 1f, TREE_LINE, 1f, 1f);
                     }
-                    draw.text(c, row.type().title(), font, row.x() + 20, cy, hover ? TEXT : NODE_TEXT, false);
+                    drawMatched(c, row.type().title(), font, row.x() + 20, cy, hover ? TEXT : NODE_TEXT, row.match());
                 }
             }
+            if (rows.isEmpty()) {
+                draw.text(c, "No matching nodes", font, sx + (SIDEBAR_W - SCROLL_GUTTER) / 2f, listTop() + 12,
+                        TEXT_DIM, true);
+            }
+            c.restore();
+            drawSearch(c);
             drawScrollbar(c);
             c.restore();
             // Single groove where the palm rest meets the screen.
             draw.line(c, vis - 1f, TOPBAR_H, vis - 1f, height, 0xFF0A0B0D, 1f, false);
             draw.line(c, vis, TOPBAR_H, vis, height, 0x14FFFFFF, 1f, false);
+        }
+    }
+
+    private void drawMatched(Canvas c, String text, Font f, float x, float cy, int color, int match) {
+        int len = lastQuery.length();
+        if (match < 0 || len == 0 || match + len > text.length()) {
+            draw.text(c, text, f, x, cy, color, false);
+            return;
+        }
+        String before = text.substring(0, match);
+        String hit = text.substring(match, match + len);
+        float hx = x + f.measureTextWidth(before);
+        float ax = hx + f.measureTextWidth(hit);
+        draw.text(c, before, f, x, cy, color, false);
+        draw.text(c, hit, f, hx, cy, SEARCH_HIGHLIGHT, false);
+        draw.text(c, text.substring(match + len), f, ax, cy, color, false);
+    }
+
+    private void drawSearch(Canvas c) {
+        float x = searchX();
+        float y = searchY();
+        float w = searchW();
+        float r = SEARCH_H / 2f;
+        boolean focused = search.isFocused();
+        boolean hover = inSearch(mouseX, mouseY) && mode == Mode.NONE;
+        draw.well(c, x, y, w, SEARCH_H, r, TITLE_WELL);
+        if (focused) {
+            draw.strokeRRect(c, x + 0.5f, y + 0.5f, w - 1, SEARCH_H - 1, r - 0.5f, 0x996FA4F0, 1f);
+        }
+
+        draw.paint.reset();
+        draw.paint.setAntiAlias(true);
+        draw.paint.setColor(focused || hover ? TEXT : TEXT_DIM);
+        icons.search(c, draw.paint, x + 5, y + (SEARCH_H - SEARCH_ICON) / 2f, SEARCH_ICON);
+
+        String text = search.text();
+        float tx = searchTextX();
+        float tw = searchTextW();
+        float cy = y + SEARCH_H / 2f;
+        c.save();
+        c.clipRect(Rect.makeXYWH(tx - 1, y + 1, tw + 2, SEARCH_H - 2));
+        if (text.isEmpty()) {
+            draw.text(c, "Search nodes", font, tx, cy, 0x80FFFFFF & TEXT_DIM, false);
+        }
+        float left = tx + (focused ? search.scrollOffset(font, tw) : 0);
+        if (focused && search.selStart() != search.selEnd()) {
+            float a = font.measureTextWidth(text.substring(0, search.selStart()));
+            float b = font.measureTextWidth(text.substring(0, search.selEnd()));
+            draw.fillRect(c, left + a, y + 3, b - a, SEARCH_H - 6, 0x663A8EDA);
+        }
+        draw.text(c, text, font, left, cy, TEXT, false);
+        if (focused && search.caretVisible()) {
+            float cx = left + font.measureTextWidth(text.substring(0, search.caret()));
+            draw.fillRect(c, cx, y + 3, 1f, SEARCH_H - 6, 0xFFFFFFFF);
+        }
+        c.restore();
+
+        if (!text.isEmpty()) {
+            float ccx = x + w - SEARCH_CLEAR_W / 2f - 1;
+            float s = 2f;
+            int col = inSearchClear(mouseX, mouseY) ? TEXT : TEXT_DIM;
+            draw.line(c, ccx - s, cy - s, ccx + s, cy + s, col, 1.2f, true);
+            draw.line(c, ccx - s, cy + s, ccx + s, cy - s, col, 1.2f, true);
         }
     }
 
@@ -745,9 +887,28 @@ public class EditorCore implements AutoCloseable {
         }
         if (button == 0 && inArrow(mx, my)) {
             sidebarOpen = !sidebarOpen;
+            search.blur();
             return true;
         }
+        if (inSidebar(mx, my) && inSearch(mx, my)) {
+            if (button == 0) {
+                editor.commit();
+                if (inSearchClear(mx, my)) {
+                    search.clear();
+                    search.focus(false);
+                } else {
+                    boolean extend = search.isFocused() && shiftDown;
+                    search.focus(false);
+                    search.setCaretAt(font, searchTextX() + search.scrollOffset(font, searchTextW()), mx, extend);
+                }
+            }
+            return true;
+        }
+        search.blur();
         if (inSidebar(mx, my)) {
+            if (my < listTop()) {
+                return true;
+            }
             if (button == 0 && inScrollbar(mx, my)) {
                 float ty = thumbY();
                 float th = thumbH();
@@ -763,6 +924,9 @@ public class EditorCore implements AutoCloseable {
                         continue;
                     }
                     if (row.isHeader()) {
+                        if (!search.query().isEmpty()) {
+                            break;
+                        }
                         String name = row.category().name();
                         if (!collapsed.remove(name)) {
                             collapsed.add(name);
@@ -1030,6 +1194,9 @@ public class EditorCore implements AutoCloseable {
         if (editor.isActive()) {
             return editor.keyPressed(key, modifiers, clipboard);
         }
+        if (search.isFocused()) {
+            return search.keyPressed(key, modifiers, clipboard);
+        }
         if (key == KEY_DELETE || key == KEY_BACKSPACE) {
             if (!selection.isEmpty()) {
                 deleteSelection();
@@ -1059,6 +1226,10 @@ public class EditorCore implements AutoCloseable {
                     }
                 }
                 case KEY_Y -> redo();
+                case KEY_F -> {
+                    sidebarOpen = true;
+                    search.focus(true);
+                }
                 default -> {
                     return false;
                 }
@@ -1204,7 +1375,7 @@ public class EditorCore implements AutoCloseable {
     }
 
     public boolean charTyped(char c) {
-        return editor.charTyped(c);
+        return editor.charTyped(c) || search.charTyped(c);
     }
 
     private void save() {
