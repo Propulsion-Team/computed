@@ -2,10 +2,9 @@ package dev.propulsionteam.computed.content.blocks;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import dev.propulsionteam.computed.network.OpenComputerPayload;
+import dev.propulsionteam.computed.network.ComputedNetworking;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
-import net.neoforged.neoforge.network.PacketDistributor;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
@@ -61,7 +60,7 @@ public class ComputerBlock extends Block implements EntityBlock {
             BlockHitResult hit) {
         if (!level.isClientSide && player instanceof ServerPlayer serverPlayer
                 && level.getBlockEntity(pos) instanceof ComputerBlockEntity computer) {
-            PacketDistributor.sendToPlayer(serverPlayer, new OpenComputerPayload(pos, computer.graphData()));
+            ComputedNetworking.sendOpen(serverPlayer, pos, computer.graphData());
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }

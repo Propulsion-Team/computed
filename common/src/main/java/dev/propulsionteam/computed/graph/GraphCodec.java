@@ -5,23 +5,40 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.DataFormatException;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
 
 public final class GraphCodec {
-    private static final int VERSION = 1;
-    public static final int MAX_NODES = 512;
-    public static final int MAX_CONNECTIONS = 2048;
+    private static final int VERSION = 2;
+    public static final int MAX_NODES = 4096;
+    public static final int MAX_CONNECTIONS = 16384;
+    public static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
+    public static final int MAX_ENCODED_BYTES = 512 * 1024;
 
     private GraphCodec() {}
 
     public static byte[] encode(Graph graph) {
         try {
+            Map<NodeType, Integer> palette = new LinkedHashMap<>();
+            for (NodeData n : graph.nodes()) {
+                palette.putIfAbsent(n.type, palette.size());
+            }
+
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
-            out.writeByte(VERSION);
-            out.writeInt(graph.nodes().size());
+            writeVarInt(out, palette.size());
+            for (NodeType type : palette.keySet()) {
+                out.writeUTF(type.id());
+            }
+            writeVarInt(out, graph.nodes().size());
             for (NodeData n : graph.nodes()) {
-                out.writeInt(n.id);
-                out.writeUTF(n.type.id());
+                writeVarInt(out, n.id);
+                writeVarInt(out, palette.get(n.type));
                 out.writeFloat(n.x);
                 out.writeFloat(n.y);
                 for (int i = 0; i < n.fields.length; i++) {
@@ -32,14 +49,15 @@ public final class GraphCodec {
                     }
                 }
             }
-            out.writeInt(graph.connections().size());
+            writeVarInt(out, graph.connections().size());
             for (Connection c : graph.connections()) {
-                out.writeInt(c.fromNode());
-                out.writeInt(c.fromPort());
-                out.writeInt(c.toNode());
-                out.writeInt(c.toPort());
+                writeVarInt(out, c.fromNode());
+                writeVarInt(out, c.fromPort());
+                writeVarInt(out, c.toNode());
+                writeVarInt(out, c.toPort());
             }
-            return bytes.toByteArray();
+            out.flush();
+            return compress(bytes.toByteArray());
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -50,18 +68,39 @@ public final class GraphCodec {
         if (data == null || data.length == 0) {
             return graph;
         }
-        DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
-        if (in.readByte() != VERSION) {
+        if (data.length > MAX_ENCODED_BYTES) {
+            throw new IOException("Graph too large");
+        }
+        if (data[0] != VERSION) {
             throw new IOException("Unsupported graph version");
         }
-        int nodeCount = in.readInt();
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(decompress(data)));
+
+        int paletteSize = readVarInt(in);
+        if (paletteSize < 0 || paletteSize > MAX_NODES) {
+            throw new IOException("Invalid palette");
+        }
+        List<NodeType> palette = new ArrayList<>(paletteSize);
+        for (int i = 0; i < paletteSize; i++) {
+            NodeType type = NodeRegistry.get(in.readUTF());
+            if (type == null) {
+                throw new IOException("Unknown node type");
+            }
+            palette.add(type);
+        }
+
+        int nodeCount = readVarInt(in);
         if (nodeCount < 0 || nodeCount > MAX_NODES) {
             throw new IOException("Too many nodes");
         }
         for (int i = 0; i < nodeCount; i++) {
-            int id = in.readInt();
-            NodeType type = NodeRegistry.get(in.readUTF());
-            if (type == null || id <= 0 || graph.node(id) != null) {
+            int id = readVarInt(in);
+            int typeIndex = readVarInt(in);
+            if (typeIndex < 0 || typeIndex >= palette.size()) {
+                throw new IOException("Invalid node type index");
+            }
+            NodeType type = palette.get(typeIndex);
+            if (id <= 0 || graph.node(id) != null) {
                 throw new IOException("Invalid node");
             }
             float x = in.readFloat();
@@ -90,15 +129,77 @@ public final class GraphCodec {
                 };
             }
         }
-        int connectionCount = in.readInt();
+
+        int connectionCount = readVarInt(in);
         if (connectionCount < 0 || connectionCount > MAX_CONNECTIONS) {
             throw new IOException("Too many connections");
         }
         for (int i = 0; i < connectionCount; i++) {
-            if (!Wiring.connect(graph, in.readInt(), in.readInt(), in.readInt(), in.readInt())) {
+            if (!Wiring.connect(graph, readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in))) {
                 throw new IOException("Invalid connection");
             }
         }
         return graph;
+    }
+
+    private static byte[] compress(byte[] body) {
+        Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION);
+        try {
+            deflater.setInput(body);
+            deflater.finish();
+            ByteArrayOutputStream out = new ByteArrayOutputStream(body.length / 2 + 16);
+            out.write(VERSION);
+            byte[] buffer = new byte[8192];
+            while (!deflater.finished()) {
+                out.write(buffer, 0, deflater.deflate(buffer));
+            }
+            return out.toByteArray();
+        } finally {
+            deflater.end();
+        }
+    }
+
+    private static byte[] decompress(byte[] data) throws IOException {
+        Inflater inflater = new Inflater();
+        try {
+            inflater.setInput(data, 1, data.length - 1);
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(data.length * 4, MAX_BODY_BYTES));
+            byte[] buffer = new byte[8192];
+            while (!inflater.finished()) {
+                int n = inflater.inflate(buffer);
+                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) {
+                    throw new IOException("Truncated graph data");
+                }
+                if (out.size() + n > MAX_BODY_BYTES) {
+                    throw new IOException("Graph body too large");
+                }
+                out.write(buffer, 0, n);
+            }
+            return out.toByteArray();
+        } catch (DataFormatException e) {
+            throw new IOException("Corrupt graph data", e);
+        } finally {
+            inflater.end();
+        }
+    }
+
+    private static void writeVarInt(DataOutputStream out, int value) throws IOException {
+        while ((value & ~0x7F) != 0) {
+            out.writeByte((value & 0x7F) | 0x80);
+            value >>>= 7;
+        }
+        out.writeByte(value);
+    }
+
+    private static int readVarInt(DataInputStream in) throws IOException {
+        int result = 0;
+        for (int shift = 0; shift < 35; shift += 7) {
+            int b = in.readUnsignedByte();
+            result |= (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                return result;
+            }
+        }
+        throw new IOException("VarInt too long");
     }
 }
