@@ -10,6 +10,12 @@ import dev.propulsionteam.computed.graph.NodeValues;
 import dev.propulsionteam.computed.graph.PortType;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.Font;
+import io.github.humbleui.skija.Paint;
+import io.github.humbleui.skija.PaintMode;
+import io.github.humbleui.skija.PaintStrokeCap;
+import io.github.humbleui.skija.PaintStrokeJoin;
+import io.github.humbleui.skija.Path;
+import io.github.humbleui.types.Point;
 import io.github.humbleui.types.RRect;
 import io.github.humbleui.types.Rect;
 
@@ -21,7 +27,7 @@ final class NodeRenderer {
     private NodeRenderer() {}
 
     static void draw(Draw d, Canvas c, Font font, Graph graph, NodeData n, NodeValues live, boolean selected,
-            FieldEditor editor, float alpha) {
+            FieldEditor editor, ChoiceMenu menu, float alpha) {
         NodeType type = n.type;
         float w = NodeLayout.WIDTH;
         float h = NodeLayout.height(type);
@@ -61,7 +67,7 @@ final class NodeRenderer {
         }
         for (int i = 0; i < type.fields().size(); i++) {
             d.text(c, type.fields().get(i).name(), font, n.x + pad, NodeLayout.fieldCenterY(n, i), text, false);
-            field(d, c, font, n, i, editor, alpha);
+            field(d, c, font, n, i, editor, menu, alpha);
         }
         if (type.isView()) {
             NodeLayout.Box box = NodeLayout.viewBox(n);
@@ -109,9 +115,15 @@ final class NodeRenderer {
         return Draw.withAlpha(color, alpha);
     }
 
-    private static void field(Draw d, Canvas c, Font font, NodeData n, int index, FieldEditor editor, float alpha) {
+    private static void field(Draw d, Canvas c, Font font, NodeData n, int index, FieldEditor editor,
+            ChoiceMenu menu, float alpha) {
         NodeLayout.Box box = NodeLayout.fieldBox(n, index);
-        PortType type = n.type.fields().get(index).type();
+        NodeType.Field declared = n.type.fields().get(index);
+        PortType type = declared.type();
+        if (declared.isChoice()) {
+            choiceField(d, c, font, n, index, declared, menu, alpha);
+            return;
+        }
         boolean editing = editor != null && editor.isEditing(n, index);
         recess(d, c, box, alpha);
         if (editing) {
@@ -134,6 +146,61 @@ final class NodeRenderer {
         }
         Object value = n.fields[index];
         clippedText(d, c, font, box, type.format(value), valueColor(type, value, alpha), box.x() + 4);
+    }
+
+    private static void choiceField(Draw d, Canvas c, Font font, NodeData n, int index, NodeType.Field declared,
+            ChoiceMenu menu, float alpha) {
+        NodeLayout.Box box = NodeLayout.fieldBox(n, index);
+        boolean open = menu != null && menu.isOpen(n, index);
+        recess(d, c, box, alpha);
+        if (open) {
+            d.strokeRRect(c, box.x(), box.y(), box.w(), box.h(), 2f, Draw.withAlpha(ACCENT, alpha), 1f);
+        }
+
+        float capW = 11f;
+        float divX = Math.round(box.x() + box.w() - capW) + 0.5f;
+        d.line(c, divX - 0.5f, box.y() + 2.5f, divX - 0.5f, box.y() + box.h() - 2.5f,
+                Draw.withAlpha(0x99000000, alpha), 0.5f, true);
+        d.line(c, divX, box.y() + 2.5f, divX, box.y() + box.h() - 2.5f, Draw.withAlpha(0x14FFFFFF, alpha), 0.5f,
+                true);
+
+        float cx = divX + capW / 2f - 0.5f;
+        float cy = box.y() + box.h() / 2f;
+        float s = 2.2f;
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(open ? 180f : 0f);
+        int arrow = Draw.withAlpha(open ? ACCENT : NODE_TEXT, alpha);
+        try (Path chevron = Path.makePolygon(new Point[] {
+                new Point(-s, -s / 2f), new Point(0, s / 2f), new Point(s, -s / 2f)}, false);
+                Paint paint = new Paint()) {
+            paint.setAntiAlias(true);
+            paint.setMode(PaintMode.STROKE);
+            paint.setStrokeWidth(1.3f);
+            paint.setStrokeCap(PaintStrokeCap.ROUND);
+            paint.setStrokeJoin(PaintStrokeJoin.ROUND);
+            paint.setColor(arrow);
+            c.drawPath(chevron, paint);
+        }
+        c.restore();
+
+        int current = declared.clampChoice((Double) n.fields[index]);
+        NodeLayout.Box textBox = new NodeLayout.Box(box.x(), box.y(), divX - box.x() - 1f, box.h());
+        int color = Draw.withAlpha(0xFFFFFFFF, alpha);
+        float roll = menu == null ? 1f : menu.rollT(n, index);
+        if (roll >= 1f) {
+            clippedText(d, c, font, textBox, declared.options().get(current), color, box.x() + 4);
+            return;
+        }
+        float travel = box.h() * 0.8f * menu.rollDir();
+        String from = declared.options().get(declared.clampChoice(menu.rollFrom()));
+        c.save();
+        c.clipRect(Rect.makeXYWH(textBox.x() + 1, textBox.y() + 1, textBox.w() - 2, textBox.h() - 2));
+        d.text(c, from, font, box.x() + 4, cy - travel * roll, Draw.withAlpha(0xFFFFFFFF, alpha * (1f - roll)),
+                false);
+        d.text(c, declared.options().get(current), font, box.x() + 4, cy + travel * (1f - roll),
+                Draw.withAlpha(0xFFFFFFFF, alpha * roll), false);
+        c.restore();
     }
 
     private static void recess(Draw d, Canvas c, NodeLayout.Box box, float alpha) {

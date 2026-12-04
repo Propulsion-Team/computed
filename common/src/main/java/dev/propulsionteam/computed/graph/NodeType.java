@@ -7,7 +7,15 @@ import java.util.List;
 public abstract class NodeType {
     public record Port(String name, PortType type) {}
 
-    public record Field(String name, PortType type, Object defaultValue) {}
+    public record Field(String name, PortType type, Object defaultValue, List<String> options) {
+        public boolean isChoice() {
+            return !options.isEmpty();
+        }
+
+        public int clampChoice(double value) {
+            return (int) Math.max(0, Math.min(options.size() - 1, Math.round(value)));
+        }
+    }
 
     private final String id;
     private final String title;
@@ -17,6 +25,7 @@ public abstract class NodeType {
     private final List<Field> fields = new ArrayList<>();
     private boolean constant;
     private boolean view;
+    private boolean sink;
 
     protected NodeType(String id, String title, Category category) {
         this.id = id;
@@ -33,7 +42,11 @@ public abstract class NodeType {
     }
 
     protected final void field(String name, PortType type) {
-        fields.add(new Field(name, type, type.defaultValue()));
+        fields.add(new Field(name, type, type.defaultValue(), List.of()));
+    }
+
+    protected final void choice(String name, List<String> options) {
+        fields.add(new Field(name, PortType.NUMBER, 0.0, List.copyOf(options)));
     }
 
     protected final void constant(PortType type) {
@@ -45,6 +58,10 @@ public abstract class NodeType {
     protected final void view(PortType type) {
         input("value", type);
         view = true;
+    }
+
+    protected final void sink() {
+        sink = true;
     }
 
     protected void evaluate(NodeIO io) {
@@ -79,6 +96,10 @@ public abstract class NodeType {
 
     public final List<Field> fields() {
         return Collections.unmodifiableList(fields);
+    }
+
+    public final boolean isSink() {
+        return sink;
     }
 
     public final boolean isView() {

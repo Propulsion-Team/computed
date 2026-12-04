@@ -39,6 +39,8 @@ and text, raised key caps for things you press.
 | Redo | `Ctrl+Y` or `Ctrl+Shift+Z` |
 | Edit a Number/Text field | Click the field, type, `Enter` to apply, `Esc` to cancel |
 | Toggle a Bool field | Click the field |
+| Pick from a Selector field | Click it to open a menu below the field, then click an option. `Esc` or a click elsewhere closes it |
+| Step a Selector field | Scroll the wheel over the field (or its open menu): up for the previous option, down for the next. No menu opens, and the canvas does not zoom |
 | Connect | Drag from an output port (right side) to an input port (left side) of the same colour |
 | Rewire | Drag from a connected input port to move or drop the wire; dropping on empty canvas deletes it |
 | Search nodes | Click the search bar, or `Ctrl+F` |
@@ -147,7 +149,13 @@ toasts.dismissAll();
   is filled with the category colour. A selected node's face is a little darker (pressed) with a blue outline and a
   soft glow. Shadows and glows are drawn in a pass before any node, so they only fall on the canvas, never on other
   nodes.
-- **Fields** and **view boxes** are recessed wells; the field being edited gets an accent outline.
+- **Fields** and **view boxes** are recessed wells; the field being edited gets an accent outline. A **selector** is a well with its value on the left and a chevron on the right, behind a thin groove.
+- **Menu:** clicking the field opens a menu in the sidebar's style: the brushed base, a recessed row well under the
+  hovered option, and a green LED beside the current option.
+- **Open state:** while the menu is open, the field has an accent outline and its chevron points up in the accent
+  colour. Opening and closing are instant.
+- **Value change:** when the value changes by click or wheel, the old label slides out and the new one slides in,
+  like a drum counter.
 - **Ports** are hollow rings that fill when connected, coloured by type.
 - **Wires** are translucent curves with a travelling dash pulse; a wire being dragged is drawn solid.
 
@@ -164,6 +172,7 @@ All in `common/.../editor/`:
 | `NodeRenderer` | Draws a node (`drawShadow` pass, then `draw`) |
 | `WireRenderer` | Draws wires |
 | `FieldEditor` | Inline text editing of fields, including text clipboard |
+| `ChoiceMenu` | Open state, geometry, animation state and drawing of the selector dropdown |
 | `SearchField` | Text input behind the sidebar search bar |
 | `Toasts` | Toast notifications: API, stacking, animation, swipe input |
 | `Icons` | Vector icons (top bar keys, categories, toasts, capacity read-outs, search, auto-save) |

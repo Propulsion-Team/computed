@@ -23,8 +23,10 @@ protected NodeType(String id, String title, Category category)
 | --- | --- |
 | `input(String name, PortType type)` | Adds an input port. Inputs are indexed in declaration order (0, 1, ...). |
 | `output(String name, PortType type)` | Adds an output port, indexed independently of inputs. |
-| `field(String name, PortType type)` | Adds an editable value shown on the node body (default = the type's default). Fields are indexed in declaration order. Fields are not ports and cannot be wired. **Limitation:** `NodeIO` has no field accessor yet, so today only `constant(...)` makes use of them; a node that needs its own settings will need an accessor added first. |
+| `field(String name, PortType type)` | Adds an editable value shown on the node body (default = the type's default). Fields are indexed in declaration order. Fields are not ports and cannot be wired. Logic reads number fields with `NodeIO.fieldNumber(int)`. |
+| `choice(String name, List<String> options)` | Adds a selector field. It is stored as a `NUMBER` holding the option index, so the save format is unchanged. Read it with `NodeIO.fieldChoice(int)`. Decoding clamps an out-of-range index into the option list. The editor shows it as a dropdown. |
 | `constant(PortType type)` | Shorthand: one field `value` plus one output `value`, with the field passed straight to the output. No logic needed. |
+| `sink()` | Marks the node as a world output so the server keeps it and everything feeding it. Nodes not feeding a sink are skipped on the server. |
 | `view(PortType type)` | Shorthand: one input `value` and a live-value row on the node. No logic needed. |
 
 ### Logic
@@ -53,6 +55,10 @@ What `evaluate` receives. Input index = declaration order.
 | `void set(int output, double v)` | Sets a `NUMBER` output. |
 | `void set(int output, boolean v)` | Sets a `BOOL` output. |
 | `void set(int output, String v)` | Sets a `TEXT` output. |
+| `double fieldNumber(int field)` | Value of a `NUMBER` field. |
+| `int fieldChoice(int field)` | Selected option index of a `choice` field. |
+| `int signalIn(int side)` | Redstone level (0-15) received from a side. 0 in the editor. |
+| `void signalOut(int side, int level)` | Emits a level on a side. Ignored in the editor. |
 
 Rules:
 
@@ -76,7 +82,7 @@ Typing is **strict**: a wire connects only ports of the same type, and there is 
 
 ## `Category`
 
-Enum, in sidebar order: `CONSTANTS`, `LOGIC`, `MATH`, `DISPLAYS`. Each has a `title()` and a header `color()`.
+Enum, in sidebar order: `CONSTANTS`, `LOGIC`, `MATH`, `REDSTONE`, `DISPLAYS`. Each has a `title()` and a header `color()`.
 To add a category, add an enum constant; the sidebar and node header pick it up automatically.
 
 ## `NodeRegistry`

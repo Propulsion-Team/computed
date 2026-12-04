@@ -57,6 +57,7 @@ public class EditorCore implements AutoCloseable {
     private static final float AUTO_W = 25f;
     private static final float AUTO_ICON = 10f;
     private static final long AUTO_SAVE_INTERVAL_NANOS = 300_000_000L;
+    private static final int KEY_ESCAPE = 256;
     private static final int KEY_DELETE = 261;
     private static final int KEY_BACKSPACE = 259;
     private static final int KEY_C = 67;
@@ -90,6 +91,10 @@ public class EditorCore implements AutoCloseable {
     private final Icons icons = new Icons();
     private final Toasts toasts = new Toasts();
     private final FieldEditor editor = new FieldEditor();
+    private final ChoiceMenu menu = new ChoiceMenu();
+    private NodeData choiceScrollTarget;
+    private int choiceScrollField;
+    private double choiceScrollAccum;
     private final SearchField search = new SearchField();
     private String lastQuery = "";
 
@@ -395,6 +400,8 @@ public class EditorCore implements AutoCloseable {
         float uTarget = unsaved ? 1f : 0f;
         float uStep = dt / 0.28f;
         unsavedT = unsavedT < uTarget ? Math.min(uTarget, unsavedT + uStep) : Math.max(uTarget, unsavedT - uStep);
+        menu.validate(graph);
+        menu.tick(dt);
 
         drawCanvasArea(canvas);
         drawCapacity(canvas);
@@ -428,8 +435,10 @@ public class EditorCore implements AutoCloseable {
             NodeRenderer.drawShadow(draw, c, n, selection.contains(n.id), 1f);
         }
         for (NodeData n : graph.nodes()) {
-            NodeRenderer.draw(draw, c, font, graph, n, live.get(n.id), selection.contains(n.id), editor, 1f);
+            NodeRenderer.draw(draw, c, font, graph, n, live.get(n.id), selection.contains(n.id), editor, menu, 1f);
         }
+        menu.validate(graph);
+        menu.paint(draw, c, font, worldX(mouseX), worldY(mouseY));
         if (mode == Mode.MARQUEE) {
             float x0 = Math.min(marqueeX, worldX(mouseX));
             float y0 = Math.min(marqueeY, worldY(mouseY));
@@ -596,7 +605,7 @@ public class EditorCore implements AutoCloseable {
                     drawMatched(c, row.category().title(), titleFont, row.x() + 17, cy, TEXT, row.match());
                     if (!searching) {
                         boolean closed = collapsed.contains(row.category().name());
-                        chevron(c, row.x() + row.w() - 7, cy, closed ? 0 : 1, TEXT_DIM);
+                        chevron(c, row.x() + row.w() - 7, cy, closed ? -90f : 0f, TEXT_DIM);
                     }
                     lineX = Math.round(row.x() + 4 + ICON / 2f) + 0.5f;
                     lineTop = Math.round(iy + ICON);
@@ -726,16 +735,15 @@ public class EditorCore implements AutoCloseable {
         if (!hover) {
             draw.line(c, x, y + 0.75f, x + ARROW_W - 3, y + 0.75f, 0x14FFFFFF, 0.5f, true);
         }
-        chevron(c, x + ARROW_W / 2f - 1, y + ARROW_H / 2f, sidebarOpen ? 2 : 3, hover ? TEXT : TEXT_DIM);
+        chevron(c, x + ARROW_W / 2f - 1, y + ARROW_H / 2f, sidebarOpen ? 90f : -90f, hover ? TEXT : TEXT_DIM);
     }
 
-    private void chevron(Canvas c, float cx, float cy, int dir, int color) {
+    private void chevron(Canvas c, float cx, float cy, float angle, int color) {
         float s = 2.6f;
-        Point[] pts = switch (dir) {
-            case 1 -> new Point[] {new Point(cx - s, cy - s / 2), new Point(cx, cy + s / 2), new Point(cx + s, cy - s / 2)};
-            case 2 -> new Point[] {new Point(cx + s / 2, cy - s), new Point(cx - s / 2, cy), new Point(cx + s / 2, cy + s)};
-            default -> new Point[] {new Point(cx - s / 2, cy - s), new Point(cx + s / 2, cy), new Point(cx - s / 2, cy + s)};
-        };
+        Point[] pts = {new Point(-s, -s / 2), new Point(0, s / 2), new Point(s, -s / 2)};
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(angle);
         try (Path p = Path.makePolygon(pts, false); Paint paint = new Paint()) {
             paint.setAntiAlias(true);
             paint.setMode(PaintMode.STROKE);
@@ -744,6 +752,7 @@ public class EditorCore implements AutoCloseable {
             paint.setColor(color);
             c.drawPath(p, paint);
         }
+        c.restore();
     }
 
     private void drawTopbar(Canvas c) {
@@ -887,7 +896,7 @@ public class EditorCore implements AutoCloseable {
         c.scale(zoom, zoom);
         NodeData ghost = new NodeData(-1, dragType, -NodeLayout.WIDTH / 2f, -CELL / 2f);
         NodeRenderer.drawShadow(draw, c, ghost, false, 0.75f);
-        NodeRenderer.draw(draw, c, font, null, ghost, null, false, null, 0.75f);
+        NodeRenderer.draw(draw, c, font, null, ghost, null, false, null, null, 0.75f);
         c.restore();
     }
 
@@ -911,6 +920,9 @@ public class EditorCore implements AutoCloseable {
         if (editor.isActive() && !(button == 0 && clickInActiveField(mx, my))) {
             editor.commit();
         } else if (editor.isActive()) {
+            return true;
+        }
+        if (menu.isOpen() && menuClicked(mx, my, button)) {
             return true;
         }
         if (my < TOPBAR_H) {
@@ -997,6 +1009,71 @@ public class EditorCore implements AutoCloseable {
         return canvasPressed((float) mx, (float) my);
     }
 
+    private boolean menuClicked(double mx, double my, int button) {
+        menu.validate(graph);
+        if (!menu.isOpen()) {
+            return false;
+        }
+        boolean overCanvas = my > TOPBAR_H && mx > sidebarVisibleW();
+        double wx = worldX((float) mx);
+        double wy = worldY((float) my);
+        if (button == 0 && overCanvas) {
+            int row = menu.rowAt(wx, wy);
+            if (row >= 0) {
+                menu.select(row);
+                menu.close();
+                return true;
+            }
+            if (NodeLayout.fieldBox(menu.node(), menu.field()).contains(wx, wy)) {
+                menu.close();
+                return true;
+            }
+        }
+        menu.close();
+        return false;
+    }
+
+    private boolean scrollChoice(double mx, double my, double scrollY) {
+        menu.validate(graph);
+        double wx = worldX((float) mx);
+        double wy = worldY((float) my);
+        NodeData target = null;
+        int field = -1;
+        if (menu.isOpen() && menu.rowAt(wx, wy) >= 0) {
+            target = menu.node();
+            field = menu.field();
+        } else {
+            NodeData hit = nodeAt(wx, wy);
+            int f = hit == null ? -1 : NodeLayout.fieldAt(hit, wx, wy);
+            if (f >= 0 && hit.type.fields().get(f).isChoice()) {
+                target = hit;
+                field = f;
+            }
+        }
+        if (target == null) {
+            choiceScrollTarget = null;
+            return false;
+        }
+        if (menu.isOpen() && !menu.isOpen(target, field)) {
+            menu.close();
+        }
+        if (target != choiceScrollTarget || field != choiceScrollField) {
+            choiceScrollTarget = target;
+            choiceScrollField = field;
+            choiceScrollAccum = 0;
+        }
+        choiceScrollAccum += scrollY;
+        int steps = (int) choiceScrollAccum;
+        choiceScrollAccum -= steps;
+        if (steps != 0) {
+            NodeType.Field declared = target.type.fields().get(field);
+            int current = declared.clampChoice((Double) target.fields[field]);
+            target.fields[field] = (double) declared.clampChoice(current - steps);
+            menu.changed(target, field, current, declared.clampChoice(current - steps));
+        }
+        return true;
+    }
+
     private boolean clickInActiveField(double mx, double my) {
         double wx = worldX((float) mx);
         double wy = worldY((float) my);
@@ -1045,7 +1122,9 @@ public class EditorCore implements AutoCloseable {
             if (field >= 0) {
                 selection.clear();
                 selection.add(hit.id);
-                if (hit.type.fields().get(field).type() == PortType.BOOL) {
+                if (hit.type.fields().get(field).isChoice()) {
+                    menu.open(hit, field);
+                } else if (hit.type.fields().get(field).type() == PortType.BOOL) {
                     hit.fields[field] = !(Boolean) hit.fields[field];
                 } else {
                     editor.begin(hit, field);
@@ -1228,6 +1307,10 @@ public class EditorCore implements AutoCloseable {
             sidebarScroll = Math.max(0, Math.min(max, sidebarScroll - (float) scrollY * 16f));
             return true;
         }
+        if (scrollChoice(mx, my, scrollY)) {
+            return true;
+        }
+        menu.close();
         float next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * (float) Math.pow(1.12, scrollY)));
         panX = (float) mx - (((float) mx - panX) * next / zoom);
         panY = (float) my - (((float) my - panY) * next / zoom);
@@ -1238,6 +1321,10 @@ public class EditorCore implements AutoCloseable {
     private boolean shiftDown;
 
     public boolean keyPressed(int key, int modifiers) {
+        if (menu.isOpen() && key == KEY_ESCAPE) {
+            menu.close();
+            return true;
+        }
         if (editor.isActive()) {
             return editor.keyPressed(key, modifiers, clipboard);
         }

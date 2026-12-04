@@ -1,6 +1,9 @@
 package dev.propulsionteam.computed.content.blocks;
 
 import dev.propulsionteam.computed.content.ComputedRegistries;
+import dev.propulsionteam.computed.graph.CompiledGraph;
+import dev.propulsionteam.computed.graph.GraphCodec;
+import java.io.IOException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -16,6 +19,14 @@ public class ComputerBlockEntity extends BlockEntity {
 
     private final int[] outputs = new int[6];
     private byte[] graphData = new byte[0];
+    private final int[] signalsIn = new int[CompiledGraph.SIDES];
+    private final int[] lastSignalsIn = new int[CompiledGraph.SIDES];
+    private final int[] signalsOut = new int[CompiledGraph.SIDES];
+    private final int[] worldOutputs = new int[CompiledGraph.SIDES];
+    private Direction lastFacing;
+    private CompiledGraph compiled;
+    private boolean faulted;
+    private boolean dirty = true;
 
     public ComputerBlockEntity(BlockPos pos, BlockState state) {
         super(ComputedRegistries.COMPUTER_BLOCK_ENTITY.get(), pos, state);
@@ -27,7 +38,57 @@ public class ComputerBlockEntity extends BlockEntity {
 
     public void setGraphData(byte[] data) {
         graphData = data.clone();
+        compiled = null;
+        faulted = false;
+        dirty = true;
         setChanged();
+    }
+
+    public void serverTick(ServerLevel serverLevel) {
+        if (faulted) {
+            return;
+        }
+        Direction facing = getBlockState().getValue(ComputerBlock.FACING);
+        boolean inputsChanged = facing != lastFacing;
+        lastFacing = facing;
+        for (int face = 0; face < CompiledGraph.SIDES; face++) {
+            Direction side = faceDirection(face, facing);
+            int level = serverLevel.getSignal(worldPosition.relative(side), side);
+            signalsIn[face] = level;
+            if (level != lastSignalsIn[face]) {
+                lastSignalsIn[face] = level;
+                inputsChanged = true;
+            }
+        }
+        if (!dirty && !inputsChanged) {
+            return;
+        }
+        dirty = false;
+        try {
+            if (compiled == null) {
+                compiled = CompiledGraph.compile(GraphCodec.decode(graphData), true);
+            }
+            compiled.run(signalsIn, signalsOut);
+        } catch (IOException | RuntimeException e) {
+            faulted = true;
+            java.util.Arrays.fill(signalsOut, 0);
+        }
+        java.util.Arrays.fill(worldOutputs, 0);
+        for (int face = 0; face < CompiledGraph.SIDES; face++) {
+            worldOutputs[faceDirection(face, facing).get3DDataValue()] = signalsOut[face];
+        }
+        applyOutputs(worldOutputs);
+    }
+
+    private static Direction faceDirection(int face, Direction facing) {
+        return switch (face) {
+            case 0 -> Direction.UP;
+            case 1 -> Direction.DOWN;
+            case 2 -> facing;
+            case 3 -> facing.getOpposite();
+            case 4 -> facing.getCounterClockWise();
+            default -> facing.getClockWise();
+        };
     }
 
     @Override

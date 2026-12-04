@@ -126,7 +126,8 @@ public final class GraphCodec {
                         if (Double.isNaN(d) || Double.isInfinite(d)) {
                             throw new IOException("Invalid number");
                         }
-                        yield d;
+                        NodeType.Field declared = type.fields().get(f);
+                        yield declared.isChoice() ? (double) declared.clampChoice(d) : d;
                     }
                     case BOOL -> in.readBoolean();
                     case TEXT -> {

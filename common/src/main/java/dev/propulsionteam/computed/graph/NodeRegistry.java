@@ -19,6 +19,8 @@ import dev.propulsionteam.computed.graph.nodes.logic.LessNode;
 import dev.propulsionteam.computed.graph.nodes.logic.NotNode;
 import dev.propulsionteam.computed.graph.nodes.logic.OrNode;
 import dev.propulsionteam.computed.graph.nodes.math.AddNode;
+import dev.propulsionteam.computed.graph.nodes.redstone.RedstoneInputNode;
+import dev.propulsionteam.computed.graph.nodes.redstone.RedstoneOutputNode;
 import dev.propulsionteam.computed.graph.nodes.math.DivideNode;
 import dev.propulsionteam.computed.graph.nodes.math.MultiplyNode;
 import dev.propulsionteam.computed.graph.nodes.math.SubtractNode;
@@ -42,6 +44,9 @@ public final class NodeRegistry {
         register(new SubtractNode());
         register(new MultiplyNode());
         register(new DivideNode());
+
+        register(new RedstoneInputNode());
+        register(new RedstoneOutputNode());
 
         register(new NumberViewNode());
         register(new BoolViewNode());

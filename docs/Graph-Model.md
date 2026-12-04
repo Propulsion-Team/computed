@@ -26,21 +26,35 @@ one wire; an output can feed many). `Wiring.disconnect(...)` removes a wire.
 
 Because cycles are impossible, the graph is always a directed acyclic graph.
 
-## Evaluation (`GraphEvaluator`)
+## Evaluation
 
-```java
-Map<Integer, NodeValues> GraphEvaluator.evaluate(Graph graph)
-```
+`GraphEvaluator.evaluate(graph)` returns `Map<Integer, NodeValues>` for every node. It is a thin wrapper over
+`CompiledGraph`, which is what both the editor and the server use.
 
-Dataflow, computed lazily with memoisation:
+`CompiledGraph.compile(graph, pruneUnreachable)`:
 
-1. For a node, each input takes the value of the output it is wired to (evaluating that node first), or the type
-   default when unconnected.
-2. Outputs start at their type defaults.
-3. `NodeType.evaluate(NodeIO)` runs once and fills the outputs.
+1. Resolves wires to array indexes and sorts the nodes topologically (iterative Kahn, no recursion).
+2. With `pruneUnreachable`, keeps only nodes that feed a sink node (a node declared with `sink()`, such as Redstone
+   Output). The editor compiles with pruning off so every View still shows a value.
 
-Every node in the graph is evaluated, including ones with no consumers. The editor runs this each frame for the
-live View values; nothing is evaluated on the server yet.
+`run(...)` is one pass over the sorted nodes: each input takes the wired output or the type default, outputs reset to
+type defaults, then `NodeType.evaluate(NodeIO)` runs once. Cost is linear in nodes plus connections and allocates
+nothing per run.
+
+## Server ticking
+
+`ComputerBlockEntity.serverTick` (registered through `ComputerBlock.getTicker`, server side only) runs the saved graph:
+
+1. Reads the six neighbour redstone signals.
+2. Does nothing unless a signal changed or the graph was just saved or loaded.
+3. Otherwise compiles lazily (`GraphCodec.decode`, pruned), runs it with the signals, and passes the six output
+   levels to `applyOutputs`, which updates neighbours only when a level changed.
+
+Several Redstone Output nodes on the same side combine with `max`. Any decode or evaluation failure marks the
+computer faulted: outputs go to 0 and it stays inert until a new graph is saved. Evaluation is reactive only; a graph
+re-runs when its inputs change, so nodes must stay pure.
+
+Sides are faces relative to the computer's `FACING`, in index order Top, Bottom, Front, Back, Left, Right. Left is `facing.getCounterClockWise()` and Right is `getClockWise()`. The block entity maps each face to a world direction every tick, so rotating the block re-runs the graph.
 
 ## Fields
 

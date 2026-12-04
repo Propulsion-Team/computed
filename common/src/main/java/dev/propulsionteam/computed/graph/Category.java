@@ -4,6 +4,7 @@ public enum Category {
     CONSTANTS("Constants", 0xFF5A6B7A),
     LOGIC("Logic", 0xFF7A4FA3),
     MATH("Math", 0xFF2F6DA3),
+    REDSTONE("Redstone", 0xFFA33A3A),
     DISPLAYS("Displays", 0xFF3F8A4F);
 
     private final String title;
